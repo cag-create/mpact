@@ -79,8 +79,8 @@ function ProfileMenu() {
 
 function Initials({ name, color, size = 'md' }) {
   const sizes = { sm: 'w-8 h-8 text-xs', md: 'w-10 h-10 text-sm', lg: 'w-12 h-12 text-base', xl: 'w-14 h-14 text-lg' }
-  const parts = (name || '').split(' ')
-  const initials = parts.length >= 2 ? parts[0][0] + parts[1][0] : (name?.[0] || '?')
+  const parts = (name || '').trim().split(/\s+/).filter(Boolean)
+  const initials = parts.length >= 2 ? (parts[0][0] + parts[1][0]) : (parts[0]?.[0] || '?')
   return (
     <div className={`${sizes[size]} rounded-full flex items-center justify-center font-bold flex-shrink-0 uppercase`} style={{ backgroundColor: color + '30', color }}>
       {initials}
@@ -560,8 +560,8 @@ function CalendarTab({ communityId, community }) {
 // ─── Members Tab ───────────────────────────────────────────────────────────────
 
 function MemberCard({ member, joinedAt }) {
-  const parts = (member.name || '').split(' ')
-  const initials = parts.length >= 2 ? parts[0][0] + parts[1][0] : (member.name?.[0] || '?')
+  const parts = (member.name || '').trim().split(/\s+/).filter(Boolean)
+  const initials = parts.length >= 2 ? (parts[0][0] + parts[1][0]) : (parts[0]?.[0] || '?')
   return (
     <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-5 hover:shadow-md transition-all">
       <div className="flex items-start gap-4 mb-3">
@@ -743,7 +743,7 @@ function LeaderboardTab({ communityId, community }) {
                   ? <img src={member.avatarUrl} alt={member.name} className="w-10 h-10 rounded-full object-cover" />
                   : <div className="w-10 h-10 rounded-full flex items-center justify-center text-white text-sm font-bold flex-shrink-0"
                       style={{ backgroundColor: member.color || '#6366f1' }}>
-                      {member.name.split(' ').map(w=>w[0]).join('').slice(0,2).toUpperCase()}
+                      {(member.name || '').trim().split(/\s+/).filter(Boolean).map(w=>w[0]).join('').slice(0,2).toUpperCase() || '?'}
                     </div>
                 }
                 <div className="flex-1 min-w-0">

@@ -105,8 +105,8 @@ export default function RosterTab({ communityId, community }) {
               <tbody className="divide-y divide-gray-50">
                 {roster.map(m => {
                   const isOpen = open[m.id]
-                  const parts = (m.name || '?').split(' ')
-                  const initials = (parts.length >= 2 ? parts[0][0] + parts[1][0] : parts[0]?.[0] || '?').toUpperCase()
+                  const parts = (m.name || '').trim().split(/\s+/).filter(Boolean)
+                  const initials = (parts.length >= 2 ? (parts[0][0] + parts[1][0]) : (parts[0]?.[0] || '?')).toUpperCase()
                   const state = sending[m.id]
                   return (
                     <React.Fragment key={m.id}>
