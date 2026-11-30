@@ -17,7 +17,7 @@ const CREAFI_DEFAULTS = [
   { id: 'cf-subto-add-d',title: 'Subject-To Addendum (Dispositions)',     category: 'Creative Finance (Sub-To / Wrap)', fileUrl: C + 'subject-to-addendum-dispositions.docx',   description: 'Subject-to addendum for the disposition side of the deal.' },
   { id: 'cf-packet',     title: 'Subto Closing Packet',                   category: 'Creative Finance (Sub-To / Wrap)', fileUrl: C + 'subto-closing-packet.pdf',               description: 'The full packet of closing documents for a subject-to transaction.' },
   // Novation & Assignment
-  { id: 'cf-novation',   title: 'Novation and Indemnification Agreement', category: 'Novation & Assignment',           fileUrl: C + 'novation-and-indemnification-agreement.pdf', description: 'Replaces the original buyer on the contract and indemnifies the parties — for novation deals.' },
+  { id: 'cf-novation',   title: 'Novation and Indemnification Agreement', category: 'Novation & Assignment',           fileUrl: C + 'novation-and-indemnification-agreement.docx', description: 'Replaces the original buyer on the contract and indemnifies the parties — for novation deals. Editable, state-neutral template.' },
   // Addendums & Affidavits
   { id: 'cf-dos',        title: 'Due-on-Sale Clause Addendum (Optional)', category: 'Addendums & Affidavits',          fileUrl: C + 'due-on-sale-clause-addendum.docx',        description: 'Optional addendum disclosing the due-on-sale clause on a subject-to deal.' },
   { id: 'cf-blankadd',   title: 'Blank Addendum',                         category: 'Addendums & Affidavits',          fileUrl: C + 'blank-addendum.pdf',                     description: 'A blank addendum to add any custom terms to a contract.' },
