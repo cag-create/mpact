@@ -336,8 +336,15 @@ function AppProvider({ children }) {
   useEffect(() => {
     if (!hydrated || !currentUser) return
     if (!['platform_admin', 'admin', 'owner'].includes(currentUser.role)) return
-    const course = courses.find(c => c.communityId === 'creafi')
-    if (!course) return
+    let course = courses.find(c => c.communityId === 'creafi')
+    if (!course) {
+      // Main course row went missing (deleted, or orphaned by a last-write-wins overwrite) —
+      // recreate it so the released modules re-attach instead of rendering as locked/empty.
+      // Idempotent: only fires when NO 'creafi' course exists; modules snap to it next render.
+      const restored = { id: 'crs1791008045695', communityId: 'creafi', title: "Crea'fi Genius", description: 'Creative finance from mindset to the close — the core Crea\'fi curriculum.', coverUrl: '', order: 0, isPublished: true, createdAt: new Date().toISOString() }
+      setCourses(cs => cs.some(c => c.communityId === 'creafi') ? cs : [...cs, restored])
+      return
+    }
     const ORDER = { 'cf-genius-intro': 1, 'mod-creafi-1': 2, 'mod-creafi-2': 3, 'mod-creafi-3': 4, 'mod-creafi-4': 5, 'cf-biz-structures': 6, 'cf-agent-outreach': 7, 'mod-creafi-7': 8, 'cf-bonus-birddog': 9, 'cf-bonus-zooms': 10, 'mod-ask-chad': 11 }
     const creafi = modules.filter(m => m.communityId === 'creafi')
     const drift = creafi.some(m => m.courseId !== course.id || m.released !== true || (ORDER[m.id] != null && m.order !== ORDER[m.id]))

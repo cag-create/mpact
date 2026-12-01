@@ -14,6 +14,12 @@
 // Order here is the display order. Add a tier when you launch a new paid track.
 export const STOREFRONT_TIERS = ['creafi', 'creafi-lite']
 
+// Full-access homes: a member whose HOME community is one of these unlocks EVERY
+// storefront tier — "whatever they paid for, they get it all." Crea'fi Genius and
+// 1-on-1 members live in 'creafi'; Mastermind has its own community. Crea'fi Lite
+// ($27/mo) is intentionally excluded: it unlocks only its own two Fundamentals courses.
+export const FULL_ACCESS_TIERS = ['creafi', 'creafi-mastermind']
+
 export function isAdminRole(role) {
   return role === 'platform_admin' || role === 'admin' || role === 'owner'
 }
@@ -35,6 +41,8 @@ export function entitledTierSet({ currentUser, member, enrollments } = {}) {
   const set = new Set()
   const home = member?.communityId || currentUser?.communityId
   if (home) set.add(home)
+  // Full-access homes (Genius / 1-on-1 / Mastermind) unlock every storefront tier.
+  if (FULL_ACCESS_TIERS.includes(home)) for (const t of STOREFRONT_TIERS) set.add(t)
   const memberId = member?.id || currentUser?.memberId || currentUser?.id
   if (memberId) {
     for (const e of enrollments || []) {
