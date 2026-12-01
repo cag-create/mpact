@@ -330,9 +330,12 @@ function CalendarTab({ communityId, community }) {
   // it's just this community's events as before.
   const member = members?.find(m => m.id === (currentUser?.memberId || currentUser?.id))
   const entitled = entitledTierSet({ currentUser, member, enrollments })
+  // Storefront: show EVERY tier's events, but LOCK (hide the join link on) the ones the
+  // member isn't entitled to — a Lite member sees the Genius-only calls as locked, not hidden.
   const communityEvents = isStorefrontTier(communityId)
-    ? events.filter(e => STOREFRONT_TIERS.includes(e.communityId) && (isAdmin || entitled.has(e.communityId)))
+    ? events.filter(e => STOREFRONT_TIERS.includes(e.communityId))
     : events.filter(e => e.communityId === communityId)
+  const eventLocked = (e) => isStorefrontTier(communityId) && !isAdmin && !entitled.has(e.communityId)
 
   const monthStart = startOfMonth(currentMonth)
   const monthEnd   = endOfMonth(currentMonth)
@@ -406,7 +409,7 @@ function CalendarTab({ communityId, community }) {
                         const cfg = TYPE_CONFIG[event.type] || TYPE_CONFIG.other
                         return (
                           <div key={event.id} className="text-xs rounded px-1 py-0.5 truncate font-medium" style={{ backgroundColor: cfg.bg, color: cfg.color }}>
-                            {event.title}
+                            {eventLocked(event) ? '🔒 ' : ''}{event.title}
                           </div>
                         )
                       })}
@@ -447,7 +450,11 @@ function CalendarTab({ communityId, community }) {
                           <p className="font-semibold text-gray-800 text-sm">{event.title}</p>
                           {event.description && <p className="text-xs text-gray-500 mt-0.5">{event.description}</p>}
                           <p className="text-xs text-gray-400 mt-1 flex items-center gap-1"><Clock size={11} />{timeLabel(event)}</p>
-                          {event.liveUrl && (
+                          {eventLocked(event) ? (
+                            <span className="inline-flex items-center gap-1 mt-2 px-3 py-1 rounded-lg text-xs font-semibold text-gray-500 bg-gray-100">
+                              🔒 Locked — upgrade to access
+                            </span>
+                          ) : event.liveUrl && (
                             <a href={event.liveUrl} target="_blank" rel="noopener noreferrer"
                               className="inline-flex items-center gap-1 mt-2 px-3 py-1 rounded-lg text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 transition-colors">
                               🎥 Join Live Session
@@ -510,7 +517,9 @@ function CalendarTab({ communityId, community }) {
                         <p className="text-sm font-medium text-gray-800 truncate">{event.title}</p>
                         <p className="text-xs text-gray-400">{timeLabel(event)}</p>
                         <span className="text-xs font-medium" style={{ color: cfg.color }}>{cfg.label}{event.recur && event.recur !== 'none' ? ` · ${RECUR_LABEL[event.recur]}` : ''}</span>
-                        {event.liveUrl && (
+                        {eventLocked(event) ? (
+                          <span className="block mt-1 text-xs font-semibold text-gray-400">🔒 Locked</span>
+                        ) : event.liveUrl && (
                           <a href={event.liveUrl} target="_blank" rel="noopener noreferrer"
                             className="block mt-1 text-xs font-semibold text-indigo-600 hover:text-indigo-800 transition-colors">
                             🎥 Join Live →
