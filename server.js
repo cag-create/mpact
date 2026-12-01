@@ -67,6 +67,8 @@ async function initDb() {
 const SHARED_KEYS = ['communities','members','events','posts','plans','modules','lessons','enrollments','educators','educatorPlan','messages','notifications','sequences','courses','replays','progress','merch','contracts']
 const ADMIN_KEYS  = new Set(['communities','plans','modules','lessons','educators','educatorPlan','sequences','events','courses','replays','merch','contracts'])
 const MERGE_KEYS  = new Set(['members','posts','messages','notifications','enrollments','progress'])
+// Admin full-replaces these; guard against a stale tab/device wiping them (see PUT /api/state/:key).
+const WIPE_GUARD_KEYS = new Set(['courses','modules','lessons','events'])
 const isAdmin = (u) => u && (u.role === 'platform_admin' || u.role === 'admin' || u.role === 'owner')
 
 async function getState(key) {
@@ -505,6 +507,15 @@ app.put('/api/state/:key', needDb, auth, async (req, res) => {
   let value = req.body?.value
   if (value === undefined) return res.status(400).json({ error: 'Missing value' })
   if (MERGE_KEYS.has(key) && !isAdmin(req.user)) value = mergeById(await getState(key), value)
+  // Anti-wipe guard: refuse a write that drastically shrinks a protected collection — the
+  // signature of a stale tab/device overwriting with old/empty state (what wiped the calendar).
+  // A normal edit changes a couple of items; a wipe collapses it. ?force=1 allows a real bulk delete.
+  if (WIPE_GUARD_KEYS.has(key) && Array.isArray(value) && req.query.force !== '1') {
+    const current = await getState(key)
+    if (Array.isArray(current) && current.length >= 5 && value.length < current.length * 0.35) {
+      return res.status(409).json({ error: 'stale_write_blocked', message: `Refused to shrink "${key}" from ${current.length} to ${value.length} items — looks like a stale overwrite. Reload and retry, or pass ?force=1 for an intentional bulk delete.`, currentCount: current.length, incomingCount: value.length })
+    }
+  }
   await setState(key, value)
   res.json({ ok: true })
 })

@@ -55,7 +55,6 @@ const INITIAL_COMMUNITIES = [
   },
   CREAFI_LITE.community,
   CREAFI_MASTERMIND.community,
-  CREAFI_GENIUS.community,
 ]
 
 const INITIAL_USERS = [] // accounts live on the server now (hub_users)
@@ -71,7 +70,6 @@ const INITIAL_PLANS = [
     features: ['Private members community','Live sessions every week: Deal Lab, Sales Practice, Office Hours','Replays by topic and property type','Creative finance, wholesale, agent outreach, and sales tracks','Contracts and agreements','Work reviews on your real deals','Crea\'fi shirt mailed to you'], isActive: true },
   CREAFI_LITE.plan,
   ...CREAFI_MASTERMIND.plans,
-  CREAFI_GENIUS.plan,
 ]
 
 const INITIAL_SEQUENCES = [
@@ -239,8 +237,7 @@ function AppProvider({ children }) {
     const haveMod = new Set(modules.map(m => m.id))
     const newMods = toCreate.filter(m => !haveMod.has(m.id))
     const dupModules = modules.some(m => OLD_DUP.includes(m.id))
-    const dupCourse = courses.some(c => c.id === 'creafi-way')
-    if (missing.length === 0 && strayIds.size === 0 && staleIds.size === 0 && newMods.length === 0 && !dupModules && !dupCourse) return  // nothing to do
+    if (missing.length === 0 && strayIds.size === 0 && staleIds.size === 0 && newMods.length === 0 && !dupModules) return  // nothing to do
     const now = Date.now()
     setLessons(ls => {
       const rehomed = ls.filter(l => !staleIds.has(l.id)).map(l => {
@@ -256,7 +253,6 @@ function AppProvider({ children }) {
       const have = new Set(cleaned.map(m => m.id))
       return [...cleaned, ...newMods.filter(m => !have.has(m.id)).map(m => ({ ...m, createdAt: now }))]
     })
-    if (dupCourse) setCourses(cs => cs.filter(c => c.id !== 'creafi-way'))
   }, [hydrated, currentUser?.id, modules, lessons, courses])
 
   // ── Seed the standalone "Crea'fi Genius Lite" community ($27/mo entry track) ──
@@ -290,28 +286,9 @@ function AppProvider({ children }) {
     if (missingEv.length) setEvents(es => { const have = new Set(es.map(e => e.id)); return [...es, ...missingEv.filter(e => !have.has(e.id)).map(e => ({ ...e, createdAt: now }))] })
   }, [hydrated, currentUser?.id, communities, plans, courses, modules, lessons, events])
 
-  // ── Seed the standalone "Crea'fi Genius" community ($27/mo, "Zero to Deal in 90 Days") ──
-  // Same two tracks as Lite, cloned under communityId 'creafi-genius'. Additive, admin-only,
-  // idempotent — inserts community, plan, courses, modules, lessons if missing; never overwrites edits.
-  useEffect(() => {
-    if (!hydrated || !currentUser) return
-    if (!['platform_admin', 'admin', 'owner'].includes(currentUser.role)) return
-    const needCommunity = !communities.some(c => c.id === CREAFI_GENIUS.community.id)
-    const needPlan = !plans.some(p => p.id === CREAFI_GENIUS.plan.id)
-    const haveCourse = new Set(courses.map(c => c.id))
-    const missingCourses = CREAFI_GENIUS.courses.filter(c => !haveCourse.has(c.id))
-    const haveMod = new Set(modules.map(m => m.id))
-    const missingMods = CREAFI_GENIUS.modules.filter(m => !haveMod.has(m.id))
-    const haveLes = new Set(lessons.map(l => l.id))
-    const missingLes = CREAFI_GENIUS.lessons.filter(l => !haveLes.has(l.id))
-    if (!needCommunity && !needPlan && !missingCourses.length && !missingMods.length && !missingLes.length) return
-    const now = Date.now()
-    if (needCommunity) setCommunities(cs => cs.some(c => c.id === CREAFI_GENIUS.community.id) ? cs : [...cs, CREAFI_GENIUS.community])
-    if (needPlan) setPlans(ps => ps.some(p => p.id === CREAFI_GENIUS.plan.id) ? ps : [...ps, CREAFI_GENIUS.plan])
-    if (missingCourses.length) setCourses(cs => { const have = new Set(cs.map(c => c.id)); return [...cs, ...missingCourses.filter(c => !have.has(c.id)).map(c => ({ ...c, createdAt: new Date().toISOString() }))] })
-    if (missingMods.length) setModules(ms => { const have = new Set(ms.map(m => m.id)); return [...ms, ...missingMods.filter(m => !have.has(m.id)).map(m => ({ ...m, createdAt: now }))] })
-    if (missingLes.length) setLessons(ls => { const have = new Set(ls.map(l => l.id)); return [...ls, ...missingLes.filter(l => !have.has(l.id)).map(l => ({ ...l, createdAt: now }))] })
-  }, [hydrated, currentUser?.id, communities, plans, courses, modules, lessons])
+  // (Removed) The standalone "creafi-genius" duplicate community seed — it cloned the Lite
+  // tracks under communityId 'creafi-genius', creating a confusing duplicate "Crea'fi Genius"
+  // space with no members. Retired 2026-12-01; the community + its data are deleted from hub_state.
 
   // Crea'fi Genius Mastermind seed/self-heal — a tier only (no courses/modules/lessons).
   // Additive, admin-only, idempotent: inserts the community and its two plans (Pay in Full,
