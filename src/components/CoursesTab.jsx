@@ -88,7 +88,11 @@ export default function CoursesTab({ communityId, community }) {
   const unlockedFor = (m) => (isAdmin && !previewAsMember) || m.alwaysOpen || moduleUnlocked(m, member)
   const tierCommunity = (cid) => communities?.find(x => x.id === cid) || community
   const tierPlan = (cid) => plans?.find(p => p.communityId === cid && p.isActive)
-  const priceLabel = (p) => p ? `$${p.price}/${p.interval === 'year' ? 'yr' : 'mo'}` : 'Unlock'
+  const priceLabel = (p) => {
+    if (!p) return 'Unlock'
+    if (['one-time', 'once', 'lifetime'].includes(p.interval)) return `$${p.price}`   // lifetime / one-time: no /mo suffix
+    return `$${p.price}/${p.interval === 'year' ? 'yr' : 'mo'}`
+  }
 
   // Start Stripe checkout for a locked tier (logged-in upsell or first purchase).
   // On success the buyer returns here, state re-hydrates, and the tier unlocks.
