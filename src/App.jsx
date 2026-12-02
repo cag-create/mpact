@@ -13,7 +13,6 @@ import AnalyticsPage from './pages/AnalyticsPage'
 import { CREAFI_COURSE } from './data/creafiCourse'
 import { CREAFI_LITE } from './data/creafiLiteCourse'
 import { CREAFI_MASTERMIND } from './data/creafiMastermind'
-import { CREAFI_GENIUS } from './data/creafiGenius'
 
 // ─── Schema v8 — clears stale localStorage ────────────────────────────────────
 const SCHEMA_VERSION = 'v10-server'

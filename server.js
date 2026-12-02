@@ -483,6 +483,11 @@ app.get('/api/state', needDb, auth, async (req, res) => {
   if (entitled && Array.isArray(out.lessons)) {
     out.lessons = out.lessons.filter(l => l && (l.isFreePreview || !l.communityId || entitled.has(l.communityId)))
   }
+  // Same gate for call/course replays: a member only receives recordings for tiers they're
+  // entitled to, so locked-tier recordings never leave the server (not just hidden in the UI).
+  if (entitled && Array.isArray(out.replays)) {
+    out.replays = out.replays.filter(r => r && (!r.communityId || entitled.has(r.communityId)))
+  }
   res.json(out)
 })
 

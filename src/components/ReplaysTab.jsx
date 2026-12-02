@@ -3,6 +3,10 @@ import { Video, Plus, Edit3, Trash2, X, Search, Eye, EyeOff } from 'lucide-react
 import { useApp } from '../App'
 import { getYouTubeThumbnail, VideoEmbed } from '../lib/video.jsx'
 import { MediaRow, Pager, PAGE_SIZE } from './MediaList'
+import { STOREFRONT_TIERS, isStorefrontTier, entitledTierSet } from '../lib/entitlements'
+
+// Friendly labels for the "who can watch" tier picker on storefront replays.
+const TIER_LABELS = { 'creafi': 'Crea’fi Genius (full members only)', 'creafi-lite': 'Crea’fi Lite + everyone' }
 
 export const SESSION_TYPES  = ['Deal Lab', 'Sales Practice', 'Office Hours', 'Training', 'Q&A', 'Guest']
 export const TOPICS         = ['Creative Finance', 'Wholesale', 'Agent Outreach', 'Sales', 'Dispositions', 'Contracts', 'Mindset', 'General']
@@ -14,12 +18,13 @@ function Chip({ active, onClick, children }) {
   return <button onClick={onClick} className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${active ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-600 border-gray-200 hover:border-gray-300'}`}>{children}</button>
 }
 
-function ReplayModal({ replay, onSave, onClose }) {
+function ReplayModal({ replay, onSave, onClose, storefront, defaultCommunityId }) {
   const isNew = !replay
   const [form, setForm] = useState({
     title: replay?.title || '', date: replay?.date || new Date().toISOString().slice(0, 10), sessionType: replay?.sessionType || 'Deal Lab',
     topic: replay?.topic || 'Creative Finance', propertyType: replay?.propertyType || 'Single family', videoUrl: replay?.videoUrl || '',
     notes: replay?.notes || '', isPublished: replay?.isPublished ?? true,
+    communityId: replay?.communityId || defaultCommunityId,
   })
   const set = (k, v) => setForm(p => ({ ...p, [k]: v }))
   const canSave = form.title.trim() && form.videoUrl.trim()
@@ -42,6 +47,14 @@ function ReplayModal({ replay, onSave, onClose }) {
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Topic</label><select value={form.topic} onChange={e => set('topic', e.target.value)} className={sel}>{TOPICS.map(t => <option key={t}>{t}</option>)}</select></div>
             <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Property type</label><select value={form.propertyType} onChange={e => set('propertyType', e.target.value)} className={sel}>{PROPERTY_TYPES.map(t => <option key={t}>{t}</option>)}</select></div>
           </div>
+          {storefront && (
+            <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Who can watch this</label>
+              <select value={form.communityId} onChange={e => set('communityId', e.target.value)} className={sel}>
+                {STOREFRONT_TIERS.map(t => <option key={t} value={t}>{TIER_LABELS[t] || t}</option>)}
+              </select>
+              <p className="text-[11px] text-gray-400 mt-1">Lite members only see recordings set to "Crea'fi Lite + everyone" (Money Maker, Pulse, Real Estate Strategies). Full members see all.</p>
+            </div>
+          )}
           <div><label className="block text-sm font-medium text-gray-700 mb-1.5">Notes (what's covered, timestamps, links)</label><textarea rows={4} value={form.notes} onChange={e => set('notes', e.target.value)} className={sel + ' resize-none'} placeholder={"0:00 Intro\n4:30 The numbers\n18:00 The offer we'd make"} /></div>
           <button onClick={() => set('isPublished', !form.isPublished)} className={`w-full flex items-center gap-2 px-3 py-2.5 rounded-xl border-2 text-sm font-medium ${form.isPublished ? 'border-indigo-400 bg-indigo-50 text-indigo-700' : 'border-gray-200 text-gray-500'}`}>{form.isPublished ? <Eye size={14} /> : <EyeOff size={14} />}{form.isPublished ? 'Visible to members' : 'Hidden (draft)'}</button>
         </div>
@@ -55,17 +68,27 @@ function ReplayModal({ replay, onSave, onClose }) {
 }
 
 export default function ReplaysTab({ communityId, community }) {
-  const { replays, currentUser, addReplay, updateReplay, deleteReplay } = useApp()
+  const { replays, members, enrollments, currentUser, addReplay, updateReplay, deleteReplay } = useApp()
   const isAdmin = ['platform_admin', 'admin', 'owner'].includes(currentUser?.role)
+  const memberId = currentUser?.memberId || currentUser?.id
+  const member = members?.find(m => m.id === memberId)
+  // On a storefront hub, replays follow the SAME per-tier entitlement as courses: a member
+  // only sees recordings for tiers they've paid for. So a Lite member sees Lite-tagged
+  // replays (Money Maker / Pulse / Real Estate Strategies); full members see everything.
+  const storefront = isStorefrontTier(communityId)
+  const entitled = entitledTierSet({ currentUser, member, enrollments })
+  const entitledKey = [...entitled].sort().join(',')
+  const inScope = (cid) => storefront ? STOREFRONT_TIERS.includes(cid) : cid === communityId
+  const canSeeTier = (cid) => isAdmin || entitled.has(cid)
   const [q, setQ] = useState('')
   const [fType, setFType] = useState(null), [fTopic, setFTopic] = useState(null), [fProp, setFProp] = useState(null)
   const [showAdd, setShowAdd] = useState(false), [editing, setEditing] = useState(null), [watching, setWatching] = useState(null)
 
   const list = useMemo(() => replays
-    .filter(r => r.communityId === communityId && (isAdmin || r.isPublished !== false))
+    .filter(r => inScope(r.communityId) && canSeeTier(r.communityId) && (isAdmin || r.isPublished !== false))
     .filter(r => !fType || r.sessionType === fType).filter(r => !fTopic || r.topic === fTopic).filter(r => !fProp || r.propertyType === fProp)
     .filter(r => !q || `${r.title} ${r.notes} ${r.topic} ${r.sessionType}`.toLowerCase().includes(q.toLowerCase()))
-    .sort((a, b) => (b.date || '').localeCompare(a.date || '')), [replays, communityId, isAdmin, fType, fTopic, fProp, q])
+    .sort((a, b) => (b.date || '').localeCompare(a.date || '')), [replays, communityId, isAdmin, storefront, entitledKey, fType, fTopic, fProp, q])
 
   const clear = () => { setFType(null); setFTopic(null); setFProp(null); setQ('') }
 
@@ -142,8 +165,8 @@ export default function ReplaysTab({ communityId, community }) {
           </div>
         </div>
       )}
-      {showAdd && <ReplayModal onSave={(f) => { addReplay(communityId, f); setShowAdd(false) }} onClose={() => setShowAdd(false)} />}
-      {editing && <ReplayModal replay={editing} onSave={(f) => { updateReplay(editing.id, f); setEditing(null) }} onClose={() => setEditing(null)} />}
+      {showAdd && <ReplayModal storefront={storefront} defaultCommunityId={communityId} onSave={(f) => { addReplay(f.communityId || communityId, f); setShowAdd(false) }} onClose={() => setShowAdd(false)} />}
+      {editing && <ReplayModal replay={editing} storefront={storefront} defaultCommunityId={communityId} onSave={(f) => { updateReplay(editing.id, f); setEditing(null) }} onClose={() => setEditing(null)} />}
     </div>
   )
 }
