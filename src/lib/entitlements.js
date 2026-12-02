@@ -48,10 +48,11 @@ export function entitledTierSet({ currentUser, member, enrollments } = {}) {
       if (e && e.status === 'active' && e.memberId === memberId && e.communityId) set.add(e.communityId)
     }
   }
-  // No-lockout fallback: a member with NO enrollment rows keeps their home-community access.
+  // No-lockout fallback: a member with NO enrollment rows keeps their home-community access —
+  // but NEVER a full-access tier, so a missing/failed enrollment can't silently grant premium.
   if (set.size === 0) {
     const home = member?.communityId || currentUser?.communityId
-    if (home) set.add(home)
+    if (home && !FULL_ACCESS_TIERS.includes(home)) set.add(home)
   }
   // Full-access tiers (Genius / 1-on-1 / Mastermind) unlock every storefront tier.
   for (const t of Array.from(set)) if (FULL_ACCESS_TIERS.includes(t)) for (const s of STOREFRONT_TIERS) set.add(s)

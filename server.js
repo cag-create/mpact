@@ -7,6 +7,7 @@ import crypto from 'crypto'
 import { fileURLToPath } from 'url'
 import { dirname, join } from 'path'
 import { readFileSync } from 'fs'
+import { resolveTier, hubForTier } from './src/lib/provisioning.js'
 
 const app = express()
 const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null
@@ -75,6 +76,15 @@ const isAdmin = (u) => u && (u.role === 'platform_admin' || u.role === 'admin' |
 // FULL_ACCESS_TIERS: a member holding one of these unlocks EVERY storefront tier.
 const STOREFRONT_TIERS = ['creafi', 'creafi-lite']
 const FULL_ACCESS_TIERS = ['creafi', 'creafi-mastermind']
+// Persist an ambiguous/unknown purchase for admin review instead of granting access.
+async function flagProvisionReview(detail) {
+  try {
+    const flags = (await getState('provisionFlags')) || []
+    flags.push({ id: `pf${Date.now()}`, at: new Date().toISOString(), ...detail })
+    await setState('provisionFlags', flags.slice(-500))
+  } catch (e) { /* non-fatal */ }
+  console.error('PROVISION REVIEW NEEDED (no access granted):', JSON.stringify(detail))
+}
 
 async function getState(key) {
   const [rows] = await pool.query('SELECT v FROM hub_state WHERE k=?', [key])
@@ -248,27 +258,30 @@ async function fulfillCheckout(session) {
   // This Stripe account is shared with creafigenius.com, so checkout.session.completed
   // is delivered to BOTH webhook endpoints. Only fulfill sessions WE created.
   if (md.source !== 'mpact-app') { console.log('stripe fulfill: ignoring session not created by this app'); return }
-  const communityId = md.communityId
-  if (!communityId) { console.warn('stripe fulfill: no communityId in metadata'); return }
   const email = String(session.customer_details?.email || session.customer_email || '').trim().toLowerCase()
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { console.warn('stripe fulfill: no usable email'); return }
   const name = String(session.customer_details?.name || md.name || email).trim() || email
+  const amount = typeof session.amount_total === 'number' ? session.amount_total / 100 : undefined
+  // Resolve the paid TIER authoritatively — never default to the full 'creafi' tier.
+  const tier = resolveTier({ communityId: md.communityId, tier: md.tier, planName: md.planName, amount, interval: md.interval })
+  if (!tier) { await flagProvisionReview({ kind: 'checkout', email, name, planName: md.planName, communityId: md.communityId, amount, interval: md.interval }); return }
+  const hub = hubForTier(tier)
   const planInfo = {
-    communityId,
+    communityId: tier,                           // enrollment on the TIER (grants access)
     planName: md.planName || 'Membership',
     price:    md.price !== undefined && md.price !== '' ? Number(md.price) : undefined,
     interval: md.interval || 'month',
-    amount:   typeof session.amount_total === 'number' ? session.amount_total / 100 : undefined,
+    amount,
   }
   const [rows] = await pool.query('SELECT * FROM hub_users WHERE email=?', [email])
   if (rows.length) {
     if (rows[0].role === 'platform_admin') return               // never touch the admin
     await ensureEnrollment({ ...planInfo, memberId: rows[0].member_id })   // add tier, keep their password
-    console.log('stripe fulfill: added', communityId, 'to existing', email)
+    console.log('stripe fulfill: added tier', tier, 'to existing', email)
     return
   }
   const password = crypto.randomBytes(9).toString('base64url').replace(/[-_]/g, 'x').slice(0, 12)
-  const { member } = await createMemberAndUser({ communityId, name, email, password })
+  const { member } = await createMemberAndUser({ communityId: hub, name, email, password })  // HOME = hub
   await ensureEnrollment({ ...planInfo, memberId: member.id })
   await sendWelcomeEmail({ email, name, password }).catch(e => console.error('welcome email failed', e?.message))
   console.log('stripe fulfill: created', communityId, 'account for', email)
@@ -306,8 +319,11 @@ async function userEntitledTiers(user) {
     const enrollments = (await getState('enrollments')) || []
     for (const e of enrollments) if (e && e.status === 'active' && e.memberId === user.member_id && e.communityId) set.add(e.communityId)
   }
-  // No-lockout fallback: a member with NO enrollment rows keeps their home-community access.
-  if (set.size === 0 && user?.community_id) set.add(user.community_id)
+  // No-lockout fallback: a member with NO enrollment rows keeps their home-community access —
+  // but NEVER a full-access tier. A missing/failed enrollment must not silently hand out premium
+  // (the audit requirement). Legacy full members all hold explicit creafi enrollments, so this
+  // only affects the degenerate "no enrollment" case, where premium is withheld by design.
+  if (set.size === 0 && user?.community_id && !FULL_ACCESS_TIERS.includes(user.community_id)) set.add(user.community_id)
   // Full-access tiers (Genius / 1-on-1 / Mastermind) unlock — and get content for — every storefront tier.
   for (const t of Array.from(set)) if (FULL_ACCESS_TIERS.includes(t)) for (const s of STOREFRONT_TIERS) set.add(s)
   return set
@@ -318,12 +334,20 @@ app.post('/api/members/provision', needDb, async (req, res) => {
   const key = req.headers['x-api-key']
   if (!process.env.MPACT_API_KEY || key !== process.env.MPACT_API_KEY) return res.status(401).json({ error: 'Bad API key' })
   const email = String(req.body.email || '').trim().toLowerCase(), name = String(req.body.name || '').trim() || email
-  const communityId = String(req.body.communityId || 'creafi')
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ error: 'Bad email' })
-  // Plan the buyer paid for (so they are placed on a plan and the counts are accurate).
+  const planName = req.body.planName || req.body.plan || 'Membership'
+  // Resolve the paid TIER (enrollment) authoritatively — NEVER default to the full 'creafi' tier.
+  const tier = resolveTier({ communityId: req.body.communityId, tier: req.body.tier, planName, amount: req.body.amount, interval: req.body.interval })
+  if (!tier) {
+    await flagProvisionReview({ kind: 'provision', email, name, planName, communityId: req.body.communityId, amount: req.body.amount, interval: req.body.interval })
+    return res.status(202).json({ flagged: true, error: 'Purchase could not be mapped to a membership tier — flagged for admin review; no access granted.' })
+  }
+  const hub = hubForTier(tier)                 // HOME community (one shared hub → shows in admin)
+  const communityId = hub
+  // Plan the buyer paid for — enrollment is on the TIER, which is what grants access.
   const planInfo = {
-    communityId,
-    planName: req.body.planName || req.body.plan || 'Membership',
+    communityId: tier,
+    planName,
     price:    req.body.planPrice,
     interval: req.body.interval || 'once',
     amount:   req.body.amount,
@@ -487,6 +511,19 @@ app.get('/api/state', needDb, auth, async (req, res) => {
   // entitled to, so locked-tier recordings never leave the server (not just hidden in the UI).
   if (entitled && Array.isArray(out.replays)) {
     out.replays = out.replays.filter(r => r && (!r.communityId || entitled.has(r.communityId)))
+  }
+  // Calendar events stay VISIBLE to everyone (locked ones show title/date/time so members see
+  // what they're missing), but the join CREDENTIALS of a tier they don't own never leave the
+  // server: strip liveUrl (Zoom link carries the meeting id + passcode) and redact any meeting
+  // link pasted into the description. This is the real gate — the UI lock is only cosmetic.
+  if (entitled && Array.isArray(out.events)) {
+    const CRED_RE = /https?:\/\/|zoom\.|meet\.google|teams\.microsoft|\bpwd=|passcode|meeting id/i
+    out.events = out.events.map(e => {
+      if (!e || !e.communityId || entitled.has(e.communityId)) return e
+      const stripped = { ...e, liveUrl: '' }
+      if (stripped.description && CRED_RE.test(stripped.description)) stripped.description = ''
+      return stripped
+    })
   }
   res.json(out)
 })

@@ -3,6 +3,10 @@ import { X, Check, Camera, Image } from 'lucide-react'
 import { useApp } from '../App'
 import { useNavigate } from 'react-router-dom'
 import { RECUR_OPTIONS } from '../lib/events'
+import { STOREFRONT_TIERS, isStorefrontTier } from '../lib/entitlements'
+
+// Friendly labels for the event "who can join" tier picker (storefront hubs only).
+const EVENT_TIER_LABELS = { 'creafi': 'Crea’fi Genius (full members only)', 'creafi-lite': 'Crea’fi Lite + everyone' }
 
 // ─── Image helpers ──────────────────────────────────────────────────────────────
 function readFileAsDataURL(file) {
@@ -200,7 +204,9 @@ export function AddEventModal({ communityId, community, defaultDate, event, onCl
     time: event?.time || '10:00 AM', endTime: event?.endTime || '',
     type: event?.type || 'workshop', liveUrl: event?.liveUrl || '',
     recur: event?.recur || 'none', until: event?.until || '',
+    communityId: event?.communityId || communityId,
   })
+  const storefront = isStorefrontTier(communityId)
 
   const set = (k, v) => setForm(prev => ({ ...prev, [k]: v }))
 
@@ -209,7 +215,7 @@ export function AddEventModal({ communityId, community, defaultDate, event, onCl
     if (!form.title.trim() || !form.date) return
     const payload = { ...form, until: form.recur === 'none' ? '' : form.until }
     if (isEdit) updateEvent(event.id, payload)
-    else addEvent(communityId, payload)
+    else addEvent(payload.communityId || communityId, payload)
     onClose()
   }
 
@@ -260,6 +266,15 @@ export function AddEventModal({ communityId, community, defaultDate, event, onCl
           {form.recur !== 'none' && (
             <Field label="Ends on (optional — leave blank for ongoing)">
               <input type="date" value={form.until} min={form.date} onChange={e => set('until', e.target.value)} className={inputClass} />
+            </Field>
+          )}
+
+          {storefront && (
+            <Field label="Who can join this call">
+              <select value={form.communityId} onChange={e => set('communityId', e.target.value)} className={inputClass}>
+                {STOREFRONT_TIERS.map(t => <option key={t} value={t}>{EVENT_TIER_LABELS[t] || t}</option>)}
+              </select>
+              <p className="text-[11px] text-gray-400 mt-1">Lite members see Genius-only calls on the calendar with a lock (title/date only) — the Zoom link is never sent to them.</p>
             </Field>
           )}
 

@@ -4,6 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test": "node scripts/entitlement-guard.mjs",
+    "prebuild": "node scripts/entitlement-guard.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "start": "node server.js"
