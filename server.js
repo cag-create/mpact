@@ -70,6 +70,11 @@ const MERGE_KEYS  = new Set(['members','posts','messages','notifications','enrol
 // Admin full-replaces these; guard against a stale tab/device wiping them (see PUT /api/state/:key).
 const WIPE_GUARD_KEYS = new Set(['courses','modules','lessons','events'])
 const isAdmin = (u) => u && (u.role === 'platform_admin' || u.role === 'admin' || u.role === 'owner')
+// Entitlement tiers — MUST stay in sync with src/lib/entitlements.js.
+// STOREFRONT_TIERS: tiers shown together in the one hub, each gated per purchase.
+// FULL_ACCESS_TIERS: a member holding one of these unlocks EVERY storefront tier.
+const STOREFRONT_TIERS = ['creafi', 'creafi-lite']
+const FULL_ACCESS_TIERS = ['creafi', 'creafi-mastermind']
 
 async function getState(key) {
   const [rows] = await pool.query('SELECT v FROM hub_state WHERE k=?', [key])
@@ -293,12 +298,18 @@ async function sendWelcomeEmail({ email, name, password }) {
 // tier they hold an active enrollment for. Mirrors src/lib/entitlements.js.
 async function userEntitledTiers(user) {
   if (isAdmin(user)) return null
+  // Access is driven by what the member BOUGHT — their active enrollments — NOT by
+  // which community/hub they live in. This lets a Lite buyer sit in the main 'creafi'
+  // hub (so they show in the admin roster) while only unlocking the Lite tier.
   const set = new Set()
-  if (user?.community_id) set.add(user.community_id)
   if (user?.member_id) {
     const enrollments = (await getState('enrollments')) || []
     for (const e of enrollments) if (e && e.status === 'active' && e.memberId === user.member_id && e.communityId) set.add(e.communityId)
   }
+  // No-lockout fallback: a member with NO enrollment rows keeps their home-community access.
+  if (set.size === 0 && user?.community_id) set.add(user.community_id)
+  // Full-access tiers (Genius / 1-on-1 / Mastermind) unlock — and get content for — every storefront tier.
+  for (const t of Array.from(set)) if (FULL_ACCESS_TIERS.includes(t)) for (const s of STOREFRONT_TIERS) set.add(s)
   return set
 }
 

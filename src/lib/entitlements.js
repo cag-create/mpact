@@ -39,16 +39,22 @@ export function isStorefrontTier(tierId) {
 export function entitledTierSet({ currentUser, member, enrollments } = {}) {
   if (isAdminRole(currentUser?.role)) return new Set(STOREFRONT_TIERS)
   const set = new Set()
-  const home = member?.communityId || currentUser?.communityId
-  if (home) set.add(home)
-  // Full-access homes (Genius / 1-on-1 / Mastermind) unlock every storefront tier.
-  if (FULL_ACCESS_TIERS.includes(home)) for (const t of STOREFRONT_TIERS) set.add(t)
+  // Access is driven by what the member BOUGHT — their active enrollments — NOT by which
+  // community/hub they live in. A Lite buyer lives in the main 'creafi' hub (so they show in
+  // the admin roster and share the feed) but their Lite enrollment unlocks only the Lite tier.
   const memberId = member?.id || currentUser?.memberId || currentUser?.id
   if (memberId) {
     for (const e of enrollments || []) {
       if (e && e.status === 'active' && e.memberId === memberId && e.communityId) set.add(e.communityId)
     }
   }
+  // No-lockout fallback: a member with NO enrollment rows keeps their home-community access.
+  if (set.size === 0) {
+    const home = member?.communityId || currentUser?.communityId
+    if (home) set.add(home)
+  }
+  // Full-access tiers (Genius / 1-on-1 / Mastermind) unlock every storefront tier.
+  for (const t of Array.from(set)) if (FULL_ACCESS_TIERS.includes(t)) for (const s of STOREFRONT_TIERS) set.add(s)
   return set
 }
 
