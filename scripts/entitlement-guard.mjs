@@ -1,10 +1,15 @@
 #!/usr/bin/env node
-// Regression guard for membership entitlements. Runs on `prebuild`, so a change that reverses
-// the Lite/Full permission rules (or lets an ambiguous purchase grant full access) FAILS the
-// build and blocks deployment. This encodes the Dec-2026 incident so it cannot silently recur.
+// Regression + deployment-safety guard for membership entitlements. Runs on `prebuild`, so a change
+// that reverses the Lite/Full rules, lets an ambiguous/amount-based purchase grant access, or strips
+// the server-side gates FAILS the build and blocks deployment. Encodes the Dec-2026 incident so it
+// cannot silently recur.
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
 import { entitledTierSet, STOREFRONT_TIERS, FULL_ACCESS_TIERS } from '../src/lib/entitlements.js'
-import { resolveTier, hubForTier } from '../src/lib/provisioning.js'
+import { resolveTier, hubForTier, PRICE_TIER_MAP } from '../src/lib/provisioning.js'
 
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 let failures = 0
 const ok = (cond, msg) => { if (!cond) { console.error('  ✗ ' + msg); failures++ } else { console.log('  ✓ ' + msg) } }
 
@@ -22,28 +27,44 @@ console.log('Entitlement rules:')
 const lite = entitledTierSet(liteMember)
 ok(lite.has('creafi-lite'), 'Lite member unlocks creafi-lite')
 ok(!lite.has('creafi'), 'Lite member does NOT unlock full creafi')
-
 const full = entitledTierSet(fullMember)
 ok(full.has('creafi') && full.has('creafi-lite'), 'Full member unlocks everything')
-
 const mm = entitledTierSet(mmMember)
 ok(STOREFRONT_TIERS.every(t => mm.has(t)), 'Mastermind unlocks every storefront tier')
-
 ok(!entitledTierSet(noEnrollCreafi).has('creafi'), 'No-enrollment + home creafi does NOT grant premium')
 ok(entitledTierSet(noEnrollLite).has('creafi-lite'), 'No-enrollment + home creafi-lite keeps Lite (non-premium fallback)')
 ok(STOREFRONT_TIERS.every(t => entitledTierSet(adminUser).has(t)), 'Admin sees all storefront tiers')
 
-console.log('Provisioning tier resolution:')
-ok(resolveTier({ planName: "Crea'fi Lite", amount: 27, interval: 'month' }) === 'creafi-lite', 'Lite plan → creafi-lite')
-ok(resolveTier({ communityId: 'creafi', planName: 'Membership' }) === null, 'Bare creafi + generic "Membership" → null (flagged, not full)')
-ok(resolveTier({ communityId: 'creafi', planName: 'Solo' }) === 'creafi', 'Solo plan → creafi (full)')
-ok(resolveTier({ communityId: 'creafi', planName: 'Pair' }) === 'creafi', 'Pair plan → creafi (full)')
-ok(resolveTier({ planName: '1-on-1' }) === 'creafi', '1-on-1 plan → creafi (full)')
+console.log('Provisioning tier resolution (price-ID / metadata driven, NEVER amount):')
+const MM_PRICE = 'price_1UbMJy2ejxCaLu7pol66IoNI'   // $300x5 Mastermind
+const GENIUS_PRICE = 'price_1UT0Pt2ejxCaLu7pfsj3091R' // $47/mo full Genius
+ok(PRICE_TIER_MAP[MM_PRICE] === 'creafi-mastermind', 'Mastermind price ID is mapped')
+ok(PRICE_TIER_MAP[GENIUS_PRICE] === 'creafi', 'Genius $47 price ID is mapped to full creafi')
+ok(resolveTier({ priceId: MM_PRICE }) === 'creafi-mastermind', 'Mastermind price → creafi-mastermind')
+ok(resolveTier({ priceId: GENIUS_PRICE }) === 'creafi', 'Genius $47 price → creafi (full)')
+ok(resolveTier({ priceTier: 'creafi-lite', priceId: GENIUS_PRICE, amount: 9999 }) === 'creafi-lite', 'Stripe price.metadata.tier wins over everything (even a full price id / huge amount)')
+ok(resolveTier({ priceId: 'price_does_not_exist' }) === null, 'Unknown price ID → null (flagged, not full)')
 ok(resolveTier({ tier: 'creafi-lite' }) === 'creafi-lite', 'Explicit creafi-lite tier honored')
-ok(resolveTier({ planName: 'Pay in Full', amount: 1500 }) === 'creafi-mastermind' || resolveTier({ planName: 'Mastermind Pay in Full' }) === 'creafi-mastermind', 'Mastermind plan → creafi-mastermind')
-ok(resolveTier({ communityId: 'creafi', amount: 17, interval: 'month' }) === 'creafi-lite', '$17/mo → creafi-lite')
-ok(resolveTier({ communityId: 'creafi' }) === null, 'Bare creafi, no plan → null (never auto-full)')
+ok(resolveTier({ planName: "Crea'fi Lite" }) === 'creafi-lite', 'Lite plan name → creafi-lite')
+ok(resolveTier({ planName: 'Solo' }) === 'creafi' && resolveTier({ planName: 'Pair' }) === 'creafi' && resolveTier({ planName: '1-on-1' }) === 'creafi', 'Solo/Pair/1-on-1 plan names → creafi (full)')
+ok(resolveTier({ communityId: 'creafi', planName: 'Membership' }) === null, 'Bare creafi + generic "Membership" → null (flagged, not full)')
+// THE amount-based-entitlement guards — these must stay null forever.
+ok(resolveTier({ amount: 17, interval: 'month' }) === null, '$17/mo with no price/plan → null (amount NEVER grants a tier)')
+ok(resolveTier({ amount: 27, interval: 'month' }) === null, '$27/mo with no price/plan → null (amount NEVER grants a tier)')
+ok(resolveTier({ amount: 1500 }) === null, '$1500 with no price/plan → null (amount NEVER grants a tier)')
 ok(hubForTier('creafi-lite') === 'creafi' && hubForTier('creafi-mastermind') === 'creafi', 'All Crea’fi tiers share the creafi hub')
+
+console.log('Deployment safety (backend gates + webhook signature must be present in server.js):')
+let server = ''
+try { server = readFileSync(join(ROOT, 'server.js'), 'utf8') } catch { /* fail below */ }
+ok(/async function auth\s*\(/.test(server), 'Backend auth middleware present')
+ok(/userEntitledTiers/.test(server), 'Server-side entitlement filter (userEntitledTiers) present')
+ok(/out\.lessons\s*=\s*out\.lessons\.filter/.test(server), 'Lessons gate present in /api/state')
+ok(/out\.replays\s*=\s*out\.replays\.filter/.test(server), 'Replays gate present in /api/state')
+ok(/out\.events\s*=\s*out\.events\.map/.test(server), 'Events credential-strip gate present in /api/state')
+ok(/stripe\.webhooks\.constructEvent/.test(server), 'Stripe webhook signature verification present')
+ok(/processedStripeEvents/.test(server), 'Webhook idempotency (processedStripeEvents) present')
+ok(/resolveTier\(/.test(server) && !/amount\s*<=\s*30/.test(server) && !/amt\s*<=\s*30/.test(server), 'No amount-band tier logic left in server.js')
 
 if (failures) { console.error(`\nENTITLEMENT GUARD FAILED: ${failures} check(s). Build blocked.`); process.exit(1) }
 console.log('\nEntitlement guard passed.')

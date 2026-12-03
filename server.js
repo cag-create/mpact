@@ -141,6 +141,16 @@ app.post('/api/stripe-webhook', express.raw({ type: 'application/json' }), async
   try { event = stripe.webhooks.constructEvent(req.body, req.headers['stripe-signature'], process.env.STRIPE_WEBHOOK_SECRET) }
   catch (err) { return res.status(400).send(`Webhook Error: ${err.message}`) }
   console.log('stripe event', event.type)
+  // Idempotency: Stripe retries, and this shared account delivers each event to multiple
+  // endpoints. Process every event.id at most once so a duplicate can never create a second
+  // account/enrollment/plan. (ensureEnrollment is also idempotent as a second line of defense.)
+  try {
+    if (pool) {
+      const seen = (await getState('processedStripeEvents')) || []
+      if (seen.includes(event.id)) { console.log('stripe: duplicate event ignored', event.id); return res.json({ received: true, duplicate: true }) }
+      await setState('processedStripeEvents', [...seen, event.id].slice(-1000))
+    }
+  } catch (e) { /* non-fatal: fall through, downstream ops are still idempotent */ }
   // Fulfillment: on a completed checkout, grant the buyer the tier they paid for.
   // ACK first-class so Stripe never retries on our processing error; log instead.
   try { if (event.type === 'checkout.session.completed') await fulfillCheckout(event.data.object) }
@@ -221,16 +231,33 @@ app.post('/api/auth/forgot', needDb, async (req, res) => {
   res.json({ found: true, email, password, name: rows[0].name, loginUrl: `${PUBLIC_URL}/login` })
 })
 
-// Find a community plan by name (case-insensitive), else create one. Keeps the
-// Payments tab's plans in sync with what people actually buy.
+// Find a community's plan by name (case-insensitive). Plan ids are DETERMINISTIC per
+// (communityId, name) so concurrent/duplicate provisioning can never create two plans for the
+// same thing (the Dec-2026 stray "Crea'fi Lite" plan). If no matching plan exists we create a
+// single canonical one and flag it for admin review — normal provisioning should reference an
+// approved plan, so an unexpected creation is worth surfacing (audit: no unauthorized plans).
+const slugId = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)
 async function getOrCreatePlan(communityId, { name, price, interval }) {
   const plans = (await getState('plans')) || []
   const want = String(name || 'Membership').trim()
+  // 1. Exact name match for this community.
   let plan = plans.find(p => p.communityId === communityId && String(p.name || '').toLowerCase() === want.toLowerCase())
   if (plan) return plan
-  plan = { id: `pl${Date.now()}${Math.floor(Math.random()*1000)}`, communityId, name: want,
-    price: Number(price) || 0, interval: interval || 'once', description: '', features: [], isActive: true }
+  // 2. Reference an existing approved plan for this tier/community rather than creating a near-duplicate
+  //    (e.g. "Crea'fi Lite" vs the approved "Crea'fi Genius Lite"). Non-storefront tiers map 1:1 to a
+  //    single plan, so reuse it. For the shared 'creafi' hub, which legitimately has several plans
+  //    (Solo/Pair/Membership), only reuse when there is exactly one — otherwise fall through to create.
+  const forCommunity = plans.filter(p => p.communityId === communityId && p.isActive !== false)
+  if (forCommunity.length === 1) return forCommunity[0]
+  if (communityId !== 'creafi' && forCommunity.length >= 1) return forCommunity[0]
+  // 3. No approved plan exists → create one canonical (deterministic id) and flag for admin review.
+  const id = `pl_${slugId(communityId)}_${slugId(want)}`
+  plan = plans.find(p => p.id === id)   // deterministic-id guard against races
+  if (plan) return plan
+  plan = { id, communityId, name: want, price: Number(price) || 0, interval: interval || 'once',
+    description: '', features: [], isActive: true, autoCreated: true, createdAt: new Date().toISOString() }
   await setState('plans', [...plans, plan])
+  await flagProvisionReview({ kind: 'plan_autocreated', communityId, planId: id, name: want, price: Number(price) || 0, interval: interval || 'once' })
   return plan
 }
 
@@ -238,6 +265,9 @@ async function getOrCreatePlan(communityId, { name, price, interval }) {
 // Called on payment so Active Subs / enrolled / revenue reflect reality.
 async function ensureEnrollment({ communityId, memberId, planName, price, interval, amount }) {
   if (!memberId) return null
+  // Never create an enrollment for a member that doesn't exist (prevents orphaned enrollments).
+  const members = (await getState('members')) || []
+  if (!members.some(m => m.id === memberId)) { console.warn('ensureEnrollment: no such member', memberId); return null }
   const enrollments = (await getState('enrollments')) || []
   if (enrollments.some(e => e.communityId === communityId && e.memberId === memberId && e.status === 'active')) return null
   const plan = await getOrCreatePlan(communityId, { name: planName, price, interval })
@@ -262,9 +292,18 @@ async function fulfillCheckout(session) {
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { console.warn('stripe fulfill: no usable email'); return }
   const name = String(session.customer_details?.name || md.name || email).trim() || email
   const amount = typeof session.amount_total === 'number' ? session.amount_total / 100 : undefined
+  // Pull the real Stripe Price ID + its metadata.tier from the line items — this is the
+  // authoritative, discount-proof entitlement signal. Amount is NEVER used to decide the tier.
+  let priceId, priceTier
+  try {
+    const li = await stripe.checkout.sessions.listLineItems(session.id, { limit: 1, expand: ['data.price'] })
+    const price = li?.data?.[0]?.price
+    priceId = price?.id || md.priceId
+    priceTier = price?.metadata?.tier
+  } catch (e) { priceId = md.priceId; console.warn('listLineItems failed', e?.message) }
   // Resolve the paid TIER authoritatively — never default to the full 'creafi' tier.
-  const tier = resolveTier({ communityId: md.communityId, tier: md.tier, planName: md.planName, amount, interval: md.interval })
-  if (!tier) { await flagProvisionReview({ kind: 'checkout', email, name, planName: md.planName, communityId: md.communityId, amount, interval: md.interval }); return }
+  const tier = resolveTier({ priceId, priceTier, communityId: md.communityId, tier: md.tier, planName: md.planName })
+  if (!tier) { await flagProvisionReview({ kind: 'checkout', email, name, planName: md.planName, priceId, communityId: md.communityId, amount, interval: md.interval }); return }
   const hub = hubForTier(tier)
   const planInfo = {
     communityId: tier,                           // enrollment on the TIER (grants access)
@@ -336,10 +375,12 @@ app.post('/api/members/provision', needDb, async (req, res) => {
   const email = String(req.body.email || '').trim().toLowerCase(), name = String(req.body.name || '').trim() || email
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ error: 'Bad email' })
   const planName = req.body.planName || req.body.plan || 'Membership'
-  // Resolve the paid TIER (enrollment) authoritatively — NEVER default to the full 'creafi' tier.
-  const tier = resolveTier({ communityId: req.body.communityId, tier: req.body.tier, planName, amount: req.body.amount, interval: req.body.interval })
+  // Resolve the paid TIER (enrollment) authoritatively — NEVER default to the full 'creafi' tier,
+  // and NEVER from the payment amount. Prefer the Stripe price-ID / price.metadata.tier the caller
+  // forwards, then the explicit tier field, then the plan name.
+  const tier = resolveTier({ priceId: req.body.priceId, priceTier: req.body.priceTier, communityId: req.body.communityId, tier: req.body.tier, planName })
   if (!tier) {
-    await flagProvisionReview({ kind: 'provision', email, name, planName, communityId: req.body.communityId, amount: req.body.amount, interval: req.body.interval })
+    await flagProvisionReview({ kind: 'provision', email, name, planName, priceId: req.body.priceId, communityId: req.body.communityId, amount: req.body.amount, interval: req.body.interval })
     return res.status(202).json({ flagged: true, error: 'Purchase could not be mapped to a membership tier — flagged for admin review; no access granted.' })
   }
   const hub = hubForTier(tier)                 // HOME community (one shared hub → shows in admin)
@@ -356,15 +397,17 @@ app.post('/api/members/provision', needDb, async (req, res) => {
   const intake = req.body.intake && typeof req.body.intake === 'object' ? req.body.intake : null
   const rulesSignedAt = req.body.rulesSignedAt || null
   const contractId = req.body.contractId || null
-  const password = crypto.randomBytes(9).toString('base64url').replace(/[-_]/g, 'x').slice(0, 12)
   const [rows] = await pool.query('SELECT * FROM hub_users WHERE email=?', [email])
   if (rows.length) {
     if (rows[0].role === 'platform_admin') return res.status(409).json({ error: 'That email belongs to the platform admin; sign in normally.' })
-    await pool.query('UPDATE hub_users SET password_hash=? WHERE id=?', [await bcrypt.hash(password, 10), rows[0].id])
-    await ensureEnrollment({ ...planInfo, memberId: rows[0].member_id })   // place existing members too
+    // EXISTING member (upgrade / downgrade / repurchase): preserve their account, password, member
+    // id and course progress. Just add/adjust the tier enrollment and backfill onboarding fields.
+    // A purchase must NEVER reset an existing member's password (audit requirement).
+    await ensureEnrollment({ ...planInfo, memberId: rows[0].member_id })
     await updateMemberFields(rows[0].member_id, { ...(intake ? { intake } : {}), ...(rulesSignedAt ? { rulesSignedAt } : {}), ...(contractId ? { contractId } : {}) })
-    return res.json({ existing: true, email, password, loginUrl: `${PUBLIC_URL}/login` })
+    return res.json({ existing: true, passwordReset: false, email, loginUrl: `${PUBLIC_URL}/login` })
   }
+  const password = crypto.randomBytes(9).toString('base64url').replace(/[-_]/g, 'x').slice(0, 12)
   const { member } = await createMemberAndUser({ communityId, name, email, password, intake, rulesSignedAt, contractId })
   await ensureEnrollment({ ...planInfo, memberId: member.id })
   res.json({ existing: false, email, password, loginUrl: `${PUBLIC_URL}/login` })
@@ -390,6 +433,36 @@ app.post('/api/members/access', needDb, async (req, res) => {
   if (rows[0].role === 'platform_admin') return res.json({ found: false })   // never pause the admin
   await updateMemberFields(rows[0].member_id, { status, statusAt: new Date().toISOString().split('T')[0] })
   res.json({ found: true, email, status })
+})
+
+// ─── Admin monitoring ─────────────────────────────────────────────────────────
+// Read-only health view for entitlement/billing anomalies. Admin-only. Never returns passwords,
+// API keys or payment credentials — only ids, emails, tiers and the recommended action.
+app.get('/api/admin/monitoring', needDb, auth, async (req, res) => {
+  if (!isAdmin(req.user)) return res.status(403).json({ error: 'Admin only' })
+  const members = (await getState('members')) || []
+  const enrollments = (await getState('enrollments')) || []
+  const plans = (await getState('plans')) || []
+  const flags = (await getState('provisionFlags')) || []
+  const memberIds = new Set(members.map(m => m.id))
+  const planIds = new Set(plans.map(p => p.id))
+  // Orphaned enrollments: point at a member or plan that no longer exists.
+  const orphanedEnrollments = enrollments.filter(e => !memberIds.has(e.memberId) || !planIds.has(e.planId))
+    .map(e => ({ id: e.id, memberId: e.memberId, planId: e.planId, communityId: e.communityId, issue: !memberIds.has(e.memberId) ? 'member missing' : 'plan missing', action: 'remove or repair enrollment' }))
+  // Duplicate active enrollments for the same member+tier.
+  const seen = new Map(), duplicateEnrollments = []
+  for (const e of enrollments) { if (e.status !== 'active') continue; const k = `${e.memberId}|${e.communityId}`; if (seen.has(k)) duplicateEnrollments.push({ keep: seen.get(k), duplicate: e.id, memberId: e.memberId, communityId: e.communityId, action: 'cancel the duplicate enrollment' }); else seen.set(k, e.id) }
+  // Auto-created plans (normal provisioning should reference an approved plan).
+  const autoCreatedPlans = plans.filter(p => p.autoCreated).map(p => ({ id: p.id, name: p.name, communityId: p.communityId, action: 'confirm as approved plan or remove' }))
+  // Conflicting entitlements: a member holding BOTH a Lite and a full/mastermind active enrollment.
+  const byMember = new Map()
+  for (const e of enrollments) if (e.status === 'active') { const a = byMember.get(e.memberId) || new Set(); a.add(e.communityId); byMember.set(e.memberId, a) }
+  const conflictingEntitlements = []
+  for (const [mid, tiers] of byMember) if (tiers.has('creafi-lite') && (tiers.has('creafi') || tiers.has('creafi-mastermind'))) conflictingEntitlements.push({ memberId: mid, tiers: [...tiers], action: 'keep the higher tier; cancel Lite' })
+  res.json({ ok: true, at: new Date().toISOString(),
+    counts: { members: members.length, enrollments: enrollments.length, plans: plans.length, flags: flags.length },
+    provisionFlags: flags.slice(-100),            // unknown price IDs, failed provisioning, auto-created plans
+    orphanedEnrollments, duplicateEnrollments, autoCreatedPlans, conflictingEntitlements })
 })
 
 // ─── Affiliate program ────────────────────────────────────────────────────────
@@ -605,6 +678,7 @@ app.post('/api/create-checkout-session', async (req, res) => {
       planName:    String(planName || 'Membership'),
       price:       String(price ?? ''),
       interval:    String(interval || 'once'),
+      ...(priceId ? { priceId: String(priceId) } : {}),   // carried to the webhook for price-ID-driven tiering
     }
     const lineItem = priceId
       ? { price: String(priceId), quantity: 1 }
