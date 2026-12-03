@@ -24,19 +24,39 @@ export const KNOWN_TIERS = new Set(['creafi', 'creafi-lite', 'creafi-mastermind'
 export const HUB_OF_TIER = { 'creafi': 'creafi', 'creafi-lite': 'creafi', 'creafi-mastermind': 'creafi' }
 export const hubForTier = (tier) => HUB_OF_TIER[tier] || tier
 
-// Verified map of LIVE Stripe price IDs -> entitlement tier (audited 2026-12-02 against the live
-// account). Keep this in sync with Stripe. Lite ($17 promo / $27 regular), Solo, Pair and 1-on-1
-// are sold without a persisted Price object, so they are NOT here — they arrive via the explicit
-// `tier` field / plan name. To make EVERY tier price-ID-driven, add a persisted Stripe Price with
-// metadata.tier for each of those (see audit report) and list it here.
+// Verified map of LIVE Stripe price IDs -> entitlement tier, read read-only from the **Crea'fi
+// Genius LLC** account (acct_1UFpoRCawlfhuv6p) on 2026-12-02 — Crea'fi's OWN Stripe account, NOT
+// the Pulse account (acct_1TSkZc2ejxCaLu7p) that Mpact's in-app checkout uses. Every active price
+// in the Crea'fi catalog is listed so entitlement is price-ID-driven and amount-independent.
+// Keep in sync with Stripe; when a new price is added, add it here (or set its metadata.tier).
 export const PRICE_TIER_MAP = {
-  // Crea'fi Genius Mastermind (also carries metadata.tier=creafi-mastermind on Stripe)
-  'price_1UbMJy2ejxCaLu7pol66IoNI': 'creafi-mastermind', // $300/mo x5
-  'price_1UbMJy2ejxCaLu7pR9fJiUsZ': 'creafi-mastermind', // $1,500 one-time
-  // Full Crea'fi Genius
-  'price_1UT0Pt2ejxCaLu7pfsj3091R': 'creafi',            // $47/mo Crea'fi Genius (Monthly)
-  'price_1UFkSg2ejxCaLu7pWmE2wNpX': 'creafi',            // $497/yr Crea'fi Community
-  'price_1UFmEc2ejxCaLu7pqX3Mp4LZ': 'creafi',            // $497/yr Crea'fi
+  // ── Lite (Crea'fi RE) — Black-Friday $17/mo (grandfathered: Tyron & Chiedozie) + standard $27/mo.
+  'price_1Ug9C7Cawlfhuv6ps4pwl0mo': 'creafi-lite',       // Crea'fi RE $17/mo (BF promo)
+  'price_1UiRUHCawlfhuv6p1qZTlNzo': 'creafi-lite',       // Crea'fi RE $27/mo (standard)
+  // ── 1-on-1 coaching / Mastermind (full access + mastermind content)
+  'price_1Udz05Cawlfhuv6p0lXhDlUJ': 'creafi-mastermind', // Crea'fi 1-on-1 (Monthly) $300/mo
+  'price_1Udyg4Cawlfhuv6pCooJMQsc': 'creafi-mastermind', // Crea'fi 1-on-1 $1,500 one-time
+  // ── Full Crea'fi Genius (all variants / payment plans)
+  'price_1UT1AWCawlfhuv6pyHtIVMOI': 'creafi',            // Crea'fi Genius $2,997 one-time
+  'price_1UT0SeCawlfhuv6peUp7EbOe': 'creafi',            // Crea'fi Genius $47/mo
+  'price_1UGmC4Cawlfhuv6pknKwosiZ': 'creafi',            // Crea'fi Genius — Lifetime 4-payment $499.25/mo
+  'price_1UGmC4Cawlfhuv6pLtd8VgIR': 'creafi',            // Crea'fi Genius — Lifetime (you+partner) $1,997
+  'price_1UG8kSCawlfhuv6pZXt0t4tI': 'creafi',            // Crea'fi Genius — Annual 2-payment $248.50/mo
+  'price_1UG8kSCawlfhuv6pVOBXmcsA': 'creafi',            // Crea'fi Genius — 10-year 4-payment $621.25/mo
+  'price_1UFqIYCawlfhuv6pxILYZXMW': 'creafi',            // Crea'fi Genius $2,485 one-time
+  'price_1UFqDdCawlfhuv6pWM8ks2DX': 'creafi',            // Crea'fi Genius $497/yr
+  'price_1UXtlDCawlfhuv6pvDataSAk': 'creafi',            // Crea'fi Genius — Membership Balance (Pay in Full) $372.75
+  // ── Solo membership (lifetime) → full Genius access
+  'price_1UgVH4Cawlfhuv6pYBS9So4L': 'creafi',            // Solo (lifetime) $497 one-time
+  'price_1UVz04Cawlfhuv6pGScjkXY3': 'creafi',            // Solo — 2-payment $248.50/mo
+  'price_1UIxfYCawlfhuv6pQISZK3AO': 'creafi',            // Solo — 4-payment $124.25/mo (Johnnie)
+  'price_1UIxV0Cawlfhuv6p4IZnPr5P': 'creafi',            // Solo (lifetime) $497 one-time
+  // ── Pair membership (lifetime, 2 members) → full Genius access
+  'price_1UIxfZCawlfhuv6ppbARIM4P': 'creafi',            // Pair — 4-payment $224.25/mo
+  'price_1UIxV1Cawlfhuv6p4TnM2LGj': 'creafi',            // Pair $897 one-time
+  // ── Crea'fi Genius partners ($897) → full Genius access
+  'price_1UgWJPCawlfhuv6pzu4GUf8D': 'creafi',            // Partners $897 one-time
+  'price_1UIxUdCawlfhuv6p3P64ZVUz': 'creafi',            // Partners $897 one-time
 }
 
 const normTier = (t) => (t && KNOWN_TIERS.has(t) ? t : null)
@@ -52,8 +72,8 @@ export function resolveTier({ priceId, priceTier, communityId, tier, planName } 
   if (explicit && KNOWN_TIERS.has(explicit) && explicit !== 'creafi') return explicit
   // 4. Plan NAME keywords (amount is intentionally NOT consulted).
   const n = String(planName || '').toLowerCase()
-  if (/\blite\b|re ?genius/.test(n)) return 'creafi-lite'
-  if (/mastermind/.test(n)) return 'creafi-mastermind'
-  if (/\b(solo|pair|1-?on-?1|one[- ]?on[- ]?one|monthly|full|genius|pay ?in ?full|5-?month)\b/.test(n)) return 'creafi'
+  if (/\blite\b|crea.?fi ?re\b/.test(n)) return 'creafi-lite'
+  if (/mastermind|1-?on-?1|one[- ]?on[- ]?one/.test(n)) return 'creafi-mastermind'
+  if (/\b(solo|pair|partners?|monthly|full|genius|community|pay ?in ?full|5-?month|annual|lifetime)\b/.test(n)) return 'creafi'
   return null  // unknown/ambiguous → caller flags for review, grants no access
 }

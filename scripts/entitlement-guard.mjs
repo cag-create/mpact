@@ -43,17 +43,25 @@ const mixed = { currentUser: { role: 'member', memberId: 'mZ' }, member: { id: '
 ok(entitledTierSet(mixed).has('creafi'), 'A lapsed Mastermind does NOT remove an active full-Genius entitlement (multi-entitlement preserved)')
 
 console.log('Provisioning tier resolution (price-ID / metadata driven, NEVER amount):')
-const MM_PRICE = 'price_1UbMJy2ejxCaLu7pol66IoNI'   // $300x5 Mastermind
-const GENIUS_PRICE = 'price_1UT0Pt2ejxCaLu7pfsj3091R' // $47/mo full Genius
-ok(PRICE_TIER_MAP[MM_PRICE] === 'creafi-mastermind', 'Mastermind price ID is mapped')
+// Crea'fi Genius LLC (acct_1UFpoRCawlfhuv6p) LIVE price IDs — the CORRECT account (NOT Pulse).
+const LITE17 = 'price_1Ug9C7Cawlfhuv6ps4pwl0mo'       // Crea'fi RE $17/mo (BF)
+const LITE27 = 'price_1UiRUHCawlfhuv6p1qZTlNzo'       // Crea'fi Lite $27/mo (standard)
+const MM_PRICE = 'price_1Udyg4Cawlfhuv6pCooJMQsc'     // 1-on-1 $1,500 Mastermind
+const GENIUS_PRICE = 'price_1UT0SeCawlfhuv6peUp7EbOe' // $47/mo full Genius
+ok(PRICE_TIER_MAP[LITE17] === 'creafi-lite' && PRICE_TIER_MAP[LITE27] === 'creafi-lite', 'Lite $17 + $27 price IDs map to creafi-lite')
+ok(PRICE_TIER_MAP[MM_PRICE] === 'creafi-mastermind', 'Mastermind (1-on-1) price ID is mapped')
 ok(PRICE_TIER_MAP[GENIUS_PRICE] === 'creafi', 'Genius $47 price ID is mapped to full creafi')
+ok(resolveTier({ priceId: LITE27 }) === 'creafi-lite', '$27 standard Lite price → creafi-lite')
 ok(resolveTier({ priceId: MM_PRICE }) === 'creafi-mastermind', 'Mastermind price → creafi-mastermind')
 ok(resolveTier({ priceId: GENIUS_PRICE }) === 'creafi', 'Genius $47 price → creafi (full)')
 ok(resolveTier({ priceTier: 'creafi-lite', priceId: GENIUS_PRICE, amount: 9999 }) === 'creafi-lite', 'Stripe price.metadata.tier wins over everything (even a full price id / huge amount)')
 ok(resolveTier({ priceId: 'price_does_not_exist' }) === null, 'Unknown price ID → null (flagged, not full)')
+ok(!Object.keys(PRICE_TIER_MAP).some(id => /2ejxCaLu7p/.test(id)), 'No Pulse-account (…2ejxCaLu7p) price IDs in the map — Crea’fi uses its own account')
+ok(Object.keys(PRICE_TIER_MAP).every(id => /Cawlfhuv6p/.test(id)), 'Every mapped price ID belongs to the Crea’fi Genius LLC account')
 ok(resolveTier({ tier: 'creafi-lite' }) === 'creafi-lite', 'Explicit creafi-lite tier honored')
 ok(resolveTier({ planName: "Crea'fi Lite" }) === 'creafi-lite', 'Lite plan name → creafi-lite')
-ok(resolveTier({ planName: 'Solo' }) === 'creafi' && resolveTier({ planName: 'Pair' }) === 'creafi' && resolveTier({ planName: '1-on-1' }) === 'creafi', 'Solo/Pair/1-on-1 plan names → creafi (full)')
+ok(resolveTier({ planName: 'Solo' }) === 'creafi' && resolveTier({ planName: 'Pair' }) === 'creafi', 'Solo/Pair plan names → creafi (full)')
+ok(resolveTier({ planName: '1-on-1' }) === 'creafi-mastermind', '1-on-1 plan name → creafi-mastermind')
 ok(resolveTier({ communityId: 'creafi', planName: 'Membership' }) === null, 'Bare creafi + generic "Membership" → null (flagged, not full)')
 // THE amount-based-entitlement guards — these must stay null forever.
 ok(resolveTier({ amount: 17, interval: 'month' }) === null, '$17/mo with no price/plan → null (amount NEVER grants a tier)')

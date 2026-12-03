@@ -15,12 +15,14 @@ const ADMIN_PASS = process.env.MPACT_ADMIN_PASSWORD || 'staging-admin-pass'
 const DB = process.env.DATABASE_URL || 'mysql://root@127.0.0.1:3306/mpact_staging'
 if (!/stag/i.test(DB)) { console.error('Refusing to run against non-staging DB'); process.exit(1) }
 
-// Authoritative LIVE price IDs (same values the server maps; account acct_1TSkZc2ejxCaLu7p).
+// Authoritative LIVE price IDs from the Crea'fi Genius LLC account (acct_1UFpoRCawlfhuv6p).
 const PRICE = {
-  MM_INSTALL: 'price_1UbMJy2ejxCaLu7pol66IoNI', // creafi-mastermind ($300x5)
-  MM_FULL:    'price_1UbMJy2ejxCaLu7pR9fJiUsZ', // creafi-mastermind ($1500)
-  GENIUS_47:  'price_1UT0Pt2ejxCaLu7pfsj3091R', // creafi (full)
-  COMM_497:   'price_1UFkSg2ejxCaLu7pWmE2wNpX', // creafi (full)
+  LITE_17:    'price_1Ug9C7Cawlfhuv6ps4pwl0mo', // creafi-lite (Crea'fi RE $17/mo, BF)
+  LITE_27:    'price_1UiRUHCawlfhuv6p1qZTlNzo', // creafi-lite (Crea'fi Lite $27/mo, standard)
+  MM_INSTALL: 'price_1Udz05Cawlfhuv6p0lXhDlUJ', // creafi-mastermind (1-on-1 $300/mo)
+  MM_FULL:    'price_1Udyg4Cawlfhuv6pCooJMQsc', // creafi-mastermind (1-on-1 $1500)
+  GENIUS_47:  'price_1UT0SeCawlfhuv6peUp7EbOe', // creafi (full, $47/mo)
+  COMM_497:   'price_1UFqDdCawlfhuv6pWM8ks2DX', // creafi (full, $497/yr)
 }
 
 const pool = mysql.createPool(DB)
@@ -46,24 +48,27 @@ const provision = (email, extra) => http('POST', '/api/members/provision', { api
 const access = (email, extra) => http('POST', '/api/members/access', { apiKey: API_KEY, body: { email, ...extra } })
 const login = (email, password) => http('POST', '/api/auth/login', { body: { email, password } })
 
-// Clean per-run state (keep reference content from seed.mjs).
+// Clean per-run state (keep reference content from seed.mjs). Also clear the non-admin hub_users
+// rows so each run starts from a known baseline — provision checks hub_users for an existing email,
+// so leftover accounts from a prior run would make every "new member" case look like an upgrade.
 for (const k of ['members', 'enrollments', 'provisionFlags', 'processedStripeEvents', 'processedSessions', 'monitoringAlertSig'])
   await pool.query('DELETE FROM hub_state WHERE k=?', [k])
 await pool.query("INSERT INTO hub_state (k,v) VALUES ('members','[]'),('enrollments','[]') ON DUPLICATE KEY UPDATE v=VALUES(v)")
+await pool.query("DELETE FROM hub_users WHERE role <> 'platform_admin'")
 
 console.log('\n=== A. Tier resolution & provisioning (price-ID / metadata, NEVER amount) ===')
 const plansBefore = ((await getState('plans')) || []).length
 
-// A1 New Lite via price.metadata.tier (the $27 regular path once prices are tagged)
-let r = await provision('lite27@staging.local', { priceTier: 'creafi-lite', planName: "Crea'fi Genius Lite", amount: 27, interval: 'month' })
+// A1 New Lite via the real $27 standard price ID (price-ID map)
+let r = await provision('lite27@staging.local', { priceId: PRICE.LITE_27, planName: "Crea'fi Lite", amount: 27, interval: 'month' })
 let enr = await enrollmentsOf('lite27@staging.local')
-rec('A1 new $27 Lite → creafi-lite enrollment, password issued', r.status === 200 && r.json?.existing === false && !!r.json?.password && enr.some(e => e.communityId === 'creafi-lite' && e.status === 'active') && !enr.some(e => e.communityId === 'creafi'), JSON.stringify(r.json))
+rec('A1 new $27 Lite (price ID) → creafi-lite enrollment, password issued', r.status === 200 && r.json?.existing === false && !!r.json?.password && enr.some(e => e.communityId === 'creafi-lite' && e.status === 'active') && !enr.some(e => e.communityId === 'creafi'), JSON.stringify(r.json))
 const lite27pw = r.json?.password
 
-// A2 New Lite via $17 Black Friday price (same entitlement)
-r = await provision('lite17@staging.local', { priceTier: 'creafi-lite', planName: "Crea'fi Genius Lite", amount: 17, interval: 'month' })
+// A2 New Lite via the real $17 Black Friday price ID (same entitlement)
+r = await provision('lite17@staging.local', { priceId: PRICE.LITE_17, planName: "Crea'fi RE", amount: 17, interval: 'month' })
 enr = await enrollmentsOf('lite17@staging.local')
-rec('A2 new $17 BF Lite → identical creafi-lite entitlement', r.status === 200 && enr.some(e => e.communityId === 'creafi-lite'), JSON.stringify(r.json))
+rec('A2 new $17 BF Lite (price ID) → identical creafi-lite entitlement', r.status === 200 && enr.some(e => e.communityId === 'creafi-lite'), JSON.stringify(r.json))
 
 // A3 Amount-only (no price/tier/plan) MUST NOT grant — flagged 202
 r = await provision('amountonly@staging.local', { amount: 27, interval: 'month' })
