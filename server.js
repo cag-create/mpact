@@ -10,6 +10,27 @@ import { readFileSync } from 'fs'
 import { resolveTier, hubForTier } from './src/lib/provisioning.js'
 
 const app = express()
+
+// ─── Environment separation safeguards ────────────────────────────────────────
+// APP_ENV is 'staging' on the staging service (set that var there), else 'production'. These guards
+// make it impossible for staging to touch live Stripe or the production database, and warn if prod
+// is ever handed a test key. They FAIL FAST (exit) so a misconfigured staging deploy never boots
+// against live credentials. Fully inert in production with a live key (the normal case).
+const APP_ENV = (process.env.APP_ENV || (/stag/i.test(process.env.RAILWAY_ENVIRONMENT_NAME || '') ? 'staging' : 'production')).toLowerCase()
+const IS_STAGING = APP_ENV === 'staging'
+;(function assertEnvSeparation() {
+  const key = process.env.STRIPE_SECRET_KEY || ''
+  const db = process.env.DATABASE_URL || ''
+  if (IS_STAGING) {
+    if (/^(sk|rk)_live/.test(key)) { console.error('FATAL: staging must use a TEST Stripe key (sk_test/rk_test), got a LIVE key.'); process.exit(1) }
+    // Staging DB must be an explicitly-marked staging database (name/host contains "stag"), unless
+    // the operator deliberately overrides. Prevents staging from ever opening the prod schema.
+    if (db && !/stag/i.test(db) && process.env.ALLOW_NONSTAGING_DB !== 'yes') { console.error('FATAL: staging DATABASE_URL is not a staging database (expected "stag" in the URL).'); process.exit(1) }
+  } else {
+    if (/^(sk|rk)_test/.test(key)) console.error('WARNING: production is configured with a TEST Stripe key — live payments will not work.')
+  }
+  console.log(`[env] APP_ENV=${APP_ENV} stripe=${key ? key.slice(0, 7) : 'none'} emails=${IS_STAGING ? 'DISABLED (staging)' : 'enabled'}`)
+})()
 const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const JWT_SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex')
@@ -335,6 +356,7 @@ async function fulfillCheckout(session) {
 // Best-effort welcome email for a brand-new self-serve buyer (Brevo). No-op when
 // Brevo isn't configured — the buyer can still use Forgot Password on /login.
 async function sendWelcomeEmail({ email, name, password }) {
+  if (IS_STAGING) { console.log('[staging] welcome email suppressed for', email); return }
   const apiKey = process.env.BREVO_API_KEY || process.env.BREVO_KEY || process.env.SENDINBLUE_API_KEY
   if (!apiKey) return
   const senderEmail = process.env.BREVO_SENDER_EMAIL || 'support@creafigenius.com'
@@ -503,6 +525,7 @@ app.get('/api/admin/monitoring', needDb, auth, async (req, res) => {
 // Automated detection + alert: scan on an interval and email support@ when the anomaly signature
 // changes (so admins are notified without manually opening the endpoint). No secrets in the email.
 async function sendAdminAlert(subject, lines) {
+  if (IS_STAGING) { console.log('[staging] admin alert suppressed:', subject); return }
   const apiKey = process.env.BREVO_API_KEY || process.env.BREVO_KEY || process.env.SENDINBLUE_API_KEY
   if (!apiKey) return
   const to = process.env.ADMIN_ALERT_EMAIL || process.env.MPACT_ADMIN_EMAIL || 'support@creafigenius.com'

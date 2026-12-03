@@ -75,6 +75,7 @@ ok(/processedSessions/.test(server), 'Business-level (session-id) idempotency pr
 ok(/resolveTier\(/.test(server) && !/amount\s*<=\s*30/.test(server) && !/amt\s*<=\s*30/.test(server), 'No amount-band tier logic left in server.js')
 ok(/function findApprovedPlan/.test(server) && !/async function getOrCreatePlan/.test(server), 'Provisioning references approved plans only (no auto-create)')
 ok(/function computeMonitoring/.test(server) && /setInterval\(monitoringScan/.test(server), 'Automated monitoring scan + alert wired')
+ok(/assertEnvSeparation/.test(server) && /staging must use a TEST Stripe key/.test(server), 'Env-separation safeguard present (staging can’t use live Stripe / prod DB)')
 ok(!/status === 'revoked'\) return res\.status\(40[13]\)/.test(server), 'No account-wide login block on a billing lapse (entitlement is per-tier)')
 
 if (failures) { console.error(`\nENTITLEMENT GUARD FAILED: ${failures} check(s). Build blocked.`); process.exit(1) }

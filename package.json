@@ -8,7 +8,9 @@
     "prebuild": "node scripts/entitlement-guard.mjs",
     "build": "vite build",
     "preview": "vite preview",
-    "start": "node server.js"
+    "start": "node server.js",
+    "staging": "bash staging/run-staging.sh",
+    "staging:test": "bash staging/run-staging.sh --test-only"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

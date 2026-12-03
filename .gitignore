@@ -5,3 +5,6 @@ dist/
 .env.production.local
 .DS_Store
 .claude/
+
+# staging harness run artifacts
+staging/last-run.json
