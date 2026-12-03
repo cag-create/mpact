@@ -97,6 +97,19 @@ const isAdmin = (u) => u && (u.role === 'platform_admin' || u.role === 'admin' |
 // FULL_ACCESS_TIERS: a member holding one of these unlocks EVERY storefront tier.
 const STOREFRONT_TIERS = ['creafi', 'creafi-lite']
 const FULL_ACCESS_TIERS = ['creafi', 'creafi-mastermind']
+// Content entitlement tags (audit §4): the tier a lesson/course/event/replay may be gated to via its
+// `communityId`. Empty/absent = free/public. A value outside this set gates the item to a tier no
+// member can hold → it silently vanishes for everyone (or, if it ever matched a real tier, leaks to
+// the wrong members). Content tags are validated on write and scanned by the monitor.
+const CONTENT_TIERS = new Set(['creafi', 'creafi-lite', 'creafi-mastermind'])
+const CONTENT_KEYS = new Set(['courses', 'modules', 'lessons', 'events', 'replays'])
+// Items in a content collection whose communityId is a non-empty value that is NOT a known tier.
+function invalidContentTags(key, value) {
+  if (!CONTENT_KEYS.has(key) || !Array.isArray(value)) return []
+  return value
+    .filter(it => it && it.communityId != null && it.communityId !== '' && !CONTENT_TIERS.has(it.communityId))
+    .map(it => ({ key, id: it.id, title: it.title || it.name || it.id, communityId: it.communityId }))
+}
 // Persist an ambiguous/unknown purchase for admin review instead of granting access.
 async function flagProvisionReview(detail) {
   try {
@@ -512,10 +525,28 @@ async function computeMonitoring() {
   for (const e of enrollments) if (e.status === 'active') { const a = byMember.get(e.memberId) || new Set(); a.add(e.communityId); byMember.set(e.memberId, a) }
   const conflictingEntitlements = []
   for (const [mid, tiers] of byMember) if (tiers.has('creafi-lite') && (tiers.has('creafi') || tiers.has('creafi-mastermind'))) conflictingEntitlements.push({ memberId: mid, tiers: [...tiers], action: 'keep the higher tier; cancel Lite' })
-  const anomalyCount = orphanedEnrollments.length + duplicateEnrollments.length + autoCreatedPlans.length + conflictingEntitlements.length + flags.length
+  // Mis-tagged content (audit §4): content gated to an unknown tier, or a lesson whose tier differs
+  // from its course (under-tags leak premium content; over-tags hide paid-for content). Detected
+  // continuously and alerted, so a bad tag that reached the DB another way never sits silently.
+  const courses = (await getState('courses')) || []
+  const modules = (await getState('modules')) || []
+  const courseTier = new Map(courses.map(c => [c.id, c.communityId || '']))
+  const moduleCourse = new Map(modules.map(m => [m.id, m.courseId]))
+  const misTaggedContent = []
+  for (const k of ['courses', 'modules', 'lessons', 'events', 'replays']) {
+    for (const it of invalidContentTags(k, (await getState(k)) || [])) misTaggedContent.push({ ...it, issue: 'unknown tier', action: `set communityId to ${[...CONTENT_TIERS].join('/')} or leave blank` })
+  }
+  for (const l of ((await getState('lessons')) || [])) {
+    if (!l || l.isFreePreview) continue
+    const cid = l.courseId || (l.moduleId && moduleCourse.get(l.moduleId)) || ''
+    if (!cid || !courseTier.has(cid)) continue
+    const ct = courseTier.get(cid), lt = l.communityId || ''
+    if (lt && ct && lt !== ct) misTaggedContent.push({ key: 'lessons', id: l.id, title: l.title || l.id, communityId: lt, issue: `tier differs from course (${ct})`, action: 'align lesson tier with its course, or confirm the exception' })
+  }
+  const anomalyCount = orphanedEnrollments.length + duplicateEnrollments.length + autoCreatedPlans.length + conflictingEntitlements.length + misTaggedContent.length + flags.length
   return { ok: true, at: new Date().toISOString(), anomalyCount,
     counts: { members: members.length, enrollments: enrollments.length, plans: plans.length, flags: flags.length },
-    provisionFlags: flags.slice(-100), orphanedEnrollments, duplicateEnrollments, autoCreatedPlans, conflictingEntitlements }
+    provisionFlags: flags.slice(-100), orphanedEnrollments, duplicateEnrollments, autoCreatedPlans, conflictingEntitlements, misTaggedContent }
 }
 app.get('/api/admin/monitoring', needDb, auth, async (req, res) => {
   if (!isAdmin(req.user)) return res.status(403).json({ error: 'Admin only' })
@@ -539,7 +570,7 @@ async function monitoringScan() {
   if (!pool) return
   try {
     const m = await computeMonitoring()
-    const sig = JSON.stringify({ o: m.orphanedEnrollments.length, d: m.duplicateEnrollments.length, a: m.autoCreatedPlans.length, c: m.conflictingEntitlements.length, f: m.counts.flags })
+    const sig = JSON.stringify({ o: m.orphanedEnrollments.length, d: m.duplicateEnrollments.length, a: m.autoCreatedPlans.length, c: m.conflictingEntitlements.length, t: m.misTaggedContent.length, f: m.counts.flags })
     const last = (await getState('monitoringAlertSig'))
     if (m.anomalyCount > 0 && sig !== last) {
       await sendAdminAlert('Crea’fi entitlement monitoring: anomalies detected', [
@@ -548,6 +579,7 @@ async function monitoringScan() {
         `Duplicate active enrollments: ${m.duplicateEnrollments.length}`,
         `Unauthorized/auto-created plans: ${m.autoCreatedPlans.length}`,
         `Conflicting entitlements: ${m.conflictingEntitlements.length}`,
+        `Mis-tagged content (unknown tier / lesson-vs-course mismatch): ${m.misTaggedContent.length}`,
       ])
       await setState('monitoringAlertSig', sig)
     } else if (m.anomalyCount === 0 && last) {
@@ -736,6 +768,13 @@ app.put('/api/state/:key', needDb, auth, async (req, res) => {
     if (Array.isArray(current) && current.length >= 5 && value.length < current.length * 0.35) {
       return res.status(409).json({ error: 'stale_write_blocked', message: `Refused to shrink "${key}" from ${current.length} to ${value.length} items — looks like a stale overwrite. Reload and retry, or pass ?force=1 for an intentional bulk delete.`, currentCount: current.length, incomingCount: value.length })
     }
+  }
+  // Content-tag validation (audit §4): never persist a lesson/course/event/replay gated to an
+  // unknown entitlement tier — that silently hides it from everyone (or leaks it if the bad value
+  // ever matched a real tier). Blocks the bad publish so the admin fixes the tag and re-saves.
+  const tagViolations = invalidContentTags(key, value)
+  if (tagViolations.length) {
+    return res.status(422).json({ error: 'invalid_content_tier', message: `Refused to save "${key}": ${tagViolations.length} item(s) tagged to an unknown tier (must be ${[...CONTENT_TIERS].join(', ')}, or left blank for free/public).`, items: tagViolations.slice(0, 20) })
   }
   await setState(key, value)
   res.json({ ok: true })

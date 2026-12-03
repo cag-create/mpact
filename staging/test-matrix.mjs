@@ -177,6 +177,27 @@ console.log('\n=== F. Webhook hardening (signature + idempotency) ===')
 r = await http('POST', '/api/stripe-webhook', { raw: JSON.stringify({ id: 'evt_fake', type: 'checkout.session.completed', data: { object: {} } }) })
 rec('F1 unsigned/forged webhook rejected (400)', r.status === 400, `status ${r.status}`)
 
+console.log('\n=== G. Content-tag validation (audit §4: no content gated to an unknown tier) ===')
+const adminLogin = await login(ADMIN_EMAIL, ADMIN_PASS)
+const adminToken = adminLogin.json?.token
+rec('G0 admin login for content-tag tests', !!adminToken, `status ${adminLogin.status}`)
+const lessonsBackup = (await getState('lessons')) || []
+// G1: a lesson tagged to a bogus tier is rejected on write (422) and NOT persisted.
+const badSave = await http('PUT', '/api/state/lessons', { token: adminToken, body: { value: [...lessonsBackup, { id: 'tag-test-bad', title: 'Mis-tagged lesson', communityId: 'creafi-premium' }] } })
+const afterBad = (await getState('lessons')) || []
+rec('G1 lesson tagged to unknown tier rejected (422)', badSave.status === 422 && badSave.json?.error === 'invalid_content_tier', `status ${badSave.status} ${JSON.stringify(badSave.json?.error)}`)
+rec('G1b rejected mis-tag did NOT persist', !afterBad.some(l => l.id === 'tag-test-bad'), `found=${afterBad.some(l => l.id === 'tag-test-bad')}`)
+// G2: valid tiers (and blank = free) are accepted.
+const goodSave = await http('PUT', '/api/state/lessons', { token: adminToken, body: { value: [...lessonsBackup, { id: 'tag-test-ok', title: 'Valid lite lesson', communityId: 'creafi-lite' }, { id: 'tag-test-free', title: 'Free lesson', communityId: '' }] } })
+rec('G2 valid tier + blank/free accepted (200)', goodSave.status === 200, `status ${goodSave.status}`)
+await http('PUT', '/api/state/lessons', { token: adminToken, body: { value: lessonsBackup } }) // restore seed content
+// G3: the monitor surfaces a mis-tag that reached the DB another way, then clears when fixed.
+await pool.query("UPDATE hub_state SET v=? WHERE k='lessons'", [JSON.stringify([...lessonsBackup, { id: 'tag-test-sneak', title: 'Sneaked mis-tag', communityId: 'creafi-vip' }])])
+const mon = await http('GET', '/api/admin/monitoring', { token: adminToken })
+const flagged = Array.isArray(mon.json?.misTaggedContent) && mon.json.misTaggedContent.some(x => x.id === 'tag-test-sneak')
+rec('G3 monitor detects a mis-tag already in the DB', flagged, `misTagged=${JSON.stringify(mon.json?.misTaggedContent?.map(x => x.id))}`)
+await pool.query("UPDATE hub_state SET v=? WHERE k='lessons'", [JSON.stringify(lessonsBackup)]) // restore
+
 const summary = { at: new Date().toISOString(), base: BASE, pass, fail, total: pass + fail, results }
 writeFileSync(new URL('./last-run.json', import.meta.url), JSON.stringify(summary, null, 2))
 console.log(`\n──────── ${pass}/${pass + fail} passed, ${fail} failed ────────`)

@@ -73,7 +73,7 @@ export function resolveTier({ priceId, priceTier, communityId, tier, planName } 
   // 4. Plan NAME keywords (amount is intentionally NOT consulted).
   const n = String(planName || '').toLowerCase()
   if (/\blite\b|crea.?fi ?re\b/.test(n)) return 'creafi-lite'
-  if (/mastermind|1-?on-?1|one[- ]?on[- ]?one/.test(n)) return 'creafi-mastermind'
+  if (/mastermind|1[\s-]?[o0]n[\s-]?1|one[\s-]?on[\s-]?one/.test(n)) return 'creafi-mastermind'
   if (/\b(solo|pair|partners?|monthly|full|genius|community|pay ?in ?full|5-?month|annual|lifetime)\b/.test(n)) return 'creafi'
   return null  // unknown/ambiguous → caller flags for review, grants no access
 }
