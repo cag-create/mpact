@@ -34,6 +34,13 @@ ok(STOREFRONT_TIERS.every(t => mm.has(t)), 'Mastermind unlocks every storefront 
 ok(!entitledTierSet(noEnrollCreafi).has('creafi'), 'No-enrollment + home creafi does NOT grant premium')
 ok(entitledTierSet(noEnrollLite).has('creafi-lite'), 'No-enrollment + home creafi-lite keeps Lite (non-premium fallback)')
 ok(STOREFRONT_TIERS.every(t => entitledTierSet(adminUser).has(t)), 'Admin sees all storefront tiers')
+// Per-entitlement billing: a lapsed/canceled enrollment grants NOTHING for that tier (audit §5).
+const lapsedLite = { currentUser: { role: 'member', memberId: 'mX' }, member: { id: 'mX', communityId: 'creafi' },
+  enrollments: [{ status: 'canceled', memberId: 'mX', communityId: 'creafi-lite' }] }
+ok(!entitledTierSet(lapsedLite).has('creafi-lite'), 'Canceled enrollment does NOT grant its tier (billing lapse ⇒ no paid access)')
+const mixed = { currentUser: { role: 'member', memberId: 'mZ' }, member: { id: 'mZ', communityId: 'creafi' },
+  enrollments: [{ status: 'active', memberId: 'mZ', communityId: 'creafi' }, { status: 'canceled', memberId: 'mZ', communityId: 'creafi-mastermind' }] }
+ok(entitledTierSet(mixed).has('creafi'), 'A lapsed Mastermind does NOT remove an active full-Genius entitlement (multi-entitlement preserved)')
 
 console.log('Provisioning tier resolution (price-ID / metadata driven, NEVER amount):')
 const MM_PRICE = 'price_1UbMJy2ejxCaLu7pol66IoNI'   // $300x5 Mastermind
@@ -63,8 +70,12 @@ ok(/out\.lessons\s*=\s*out\.lessons\.filter/.test(server), 'Lessons gate present
 ok(/out\.replays\s*=\s*out\.replays\.filter/.test(server), 'Replays gate present in /api/state')
 ok(/out\.events\s*=\s*out\.events\.map/.test(server), 'Events credential-strip gate present in /api/state')
 ok(/stripe\.webhooks\.constructEvent/.test(server), 'Stripe webhook signature verification present')
-ok(/processedStripeEvents/.test(server), 'Webhook idempotency (processedStripeEvents) present')
+ok(/processedStripeEvents/.test(server), 'Webhook event-id idempotency present')
+ok(/processedSessions/.test(server), 'Business-level (session-id) idempotency present')
 ok(/resolveTier\(/.test(server) && !/amount\s*<=\s*30/.test(server) && !/amt\s*<=\s*30/.test(server), 'No amount-band tier logic left in server.js')
+ok(/function findApprovedPlan/.test(server) && !/async function getOrCreatePlan/.test(server), 'Provisioning references approved plans only (no auto-create)')
+ok(/function computeMonitoring/.test(server) && /setInterval\(monitoringScan/.test(server), 'Automated monitoring scan + alert wired')
+ok(!/status === 'revoked'\) return res\.status\(40[13]\)/.test(server), 'No account-wide login block on a billing lapse (entitlement is per-tier)')
 
 if (failures) { console.error(`\nENTITLEMENT GUARD FAILED: ${failures} check(s). Build blocked.`); process.exit(1) }
 console.log('\nEntitlement guard passed.')
