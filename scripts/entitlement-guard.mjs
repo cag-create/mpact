@@ -75,7 +75,7 @@ try { server = readFileSync(join(ROOT, 'server.js'), 'utf8') } catch { /* fail b
 ok(/async function auth\s*\(/.test(server), 'Backend auth middleware present')
 ok(/userEntitledTiers/.test(server), 'Server-side entitlement filter (userEntitledTiers) present')
 ok(/out\.lessons\s*=\s*out\.lessons\.filter/.test(server), 'Lessons gate present in /api/state')
-ok(/out\.replays\s*=\s*out\.replays\.filter/.test(server), 'Replays gate present in /api/state')
+ok(/out\.replays\s*=\s*out\.replays\.map/.test(server) && /\{ \.\.\.r, videoUrl: '', locked: true \}/.test(server), 'Replays gate present in /api/state (locked-tier recordings stay VISIBLE but videoUrl is stripped — never dropped-then-leaked)')
 ok(/out\.events\s*=\s*out\.events\.map/.test(server), 'Events credential-strip gate present in /api/state')
 ok(/stripe\.webhooks\.constructEvent/.test(server), 'Stripe webhook signature verification present')
 ok(/processedStripeEvents/.test(server), 'Webhook event-id idempotency present')

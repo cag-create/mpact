@@ -707,17 +707,26 @@ app.get('/api/state', needDb, auth, async (req, res) => {
   if (entitled && Array.isArray(out.lessons)) {
     out.lessons = out.lessons.filter(l => l && (l.isFreePreview || !l.communityId || entitled.has(l.communityId)))
   }
-  // Same gate for call/course replays: a member only receives recordings for tiers they're
-  // entitled to, so locked-tier recordings never leave the server (not just hidden in the UI).
+  const CRED_RE = /https?:\/\/|zoom\.|meet\.google|teams\.microsoft|\bpwd=|passcode|meeting id/i
+  // Same gate for call/course replays — mirrors the calendar below: a locked-tier recording
+  // stays VISIBLE in The Lab (title/date/session type/topic + a lock) so members see what
+  // they're missing, but the recording itself never leaves the server. videoUrl is blanked and
+  // any link pasted into the notes is redacted, so an unentitled member can't reach the video
+  // (nor its YouTube id). locked:true lets the UI render the lock without re-deriving tiers.
+  // The UI lock is cosmetic; THIS strip is the real gate.
   if (entitled && Array.isArray(out.replays)) {
-    out.replays = out.replays.filter(r => r && (!r.communityId || entitled.has(r.communityId)))
+    out.replays = out.replays.map(r => {
+      if (!r || !r.communityId || entitled.has(r.communityId)) return r
+      const stripped = { ...r, videoUrl: '', locked: true }
+      if (stripped.notes && CRED_RE.test(stripped.notes)) stripped.notes = ''
+      return stripped
+    })
   }
   // Calendar events stay VISIBLE to everyone (locked ones show title/date/time so members see
   // what they're missing), but the join CREDENTIALS of a tier they don't own never leave the
   // server: strip liveUrl (Zoom link carries the meeting id + passcode) and redact any meeting
   // link pasted into the description. This is the real gate — the UI lock is only cosmetic.
   if (entitled && Array.isArray(out.events)) {
-    const CRED_RE = /https?:\/\/|zoom\.|meet\.google|teams\.microsoft|\bpwd=|passcode|meeting id/i
     out.events = out.events.map(e => {
       if (!e || !e.communityId || entitled.has(e.communityId)) return e
       const stripped = { ...e, liveUrl: '' }

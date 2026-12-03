@@ -85,7 +85,7 @@ export default function ReplaysTab({ communityId, community }) {
   const [showAdd, setShowAdd] = useState(false), [editing, setEditing] = useState(null), [watching, setWatching] = useState(null)
 
   const list = useMemo(() => replays
-    .filter(r => inScope(r.communityId) && canSeeTier(r.communityId) && (isAdmin || r.isPublished !== false))
+    .filter(r => inScope(r.communityId) && (isAdmin || r.isPublished !== false))
     .filter(r => !fType || r.sessionType === fType).filter(r => !fTopic || r.topic === fTopic).filter(r => !fProp || r.propertyType === fProp)
     .filter(r => !q || `${r.title} ${r.notes} ${r.topic} ${r.sessionType}`.toLowerCase().includes(q.toLowerCase()))
     .sort((a, b) => (b.date || '').localeCompare(a.date || '')), [replays, communityId, isAdmin, storefront, entitledKey, fType, fTopic, fProp, q])
@@ -125,16 +125,21 @@ export default function ReplaysTab({ communityId, community }) {
         <div className="bg-white rounded-2xl border border-gray-100 shadow-sm divide-y divide-gray-50 px-2 sm:px-4 py-2">
           {pageList.map(r => {
             const metaBits = [fmt(r.date), r.topic, r.propertyType].filter(Boolean)
+            // A recording the member hasn't paid for shows as a locked card (title/date/type +
+            // lock) so they see what's in the tier above — but it never plays. The server has
+            // already stripped its videoUrl/notes, so there's nothing to leak here either way.
+            const locked = !canSeeTier(r.communityId)
             return (
               <div key={r.id} className="relative group">
                 <MediaRow
-                  thumb={getYouTubeThumbnail(r.videoUrl)}
+                  thumb={locked ? null : getYouTubeThumbnail(r.videoUrl)}
                   badge={r.sessionType}
                   title={r.title}
-                  description={r.notes}
+                  description={locked ? null : r.notes}
                   meta={metaBits.join(' · ')}
                   accent={community.color || '#2563eb'}
-                  onClick={() => setWatching(r)}
+                  locked={locked}
+                  onClick={locked ? undefined : () => setWatching(r)}
                 />
                 {isAdmin && r.isPublished === false && <span className="absolute top-5 left-4 sm:left-5 text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-amber-400 text-amber-950 z-10">Hidden</span>}
                 {isAdmin && (

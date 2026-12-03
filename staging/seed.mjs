@@ -32,9 +32,9 @@ const lessons = [
 
 // Replays: recordings gated per tier.
 const replays = [
-  { id: 'rep_moneymaker', communityId: 'creafi-lite',       title: 'Money Maker Call', url: 'https://videos.example/mm.mp4' },
-  { id: 'rep_campfire',   communityId: 'creafi',            title: 'Campfire (premium)', url: 'https://videos.example/cf.mp4' },
-  { id: 'rep_mm_only',    communityId: 'creafi-mastermind', title: 'Mastermind Session', url: 'https://videos.example/mastermind.mp4' },
+  { id: 'rep_moneymaker', communityId: 'creafi-lite',       title: 'Money Maker Call', videoUrl: 'https://videos.example/mm.mp4', isPublished: true },
+  { id: 'rep_campfire',   communityId: 'creafi',            title: 'Campfire (premium)', videoUrl: 'https://videos.example/cf.mp4', isPublished: true, notes: 'Full breakdown: https://videos.example/cf.mp4' },
+  { id: 'rep_mm_only',    communityId: 'creafi-mastermind', title: 'Mastermind Session', videoUrl: 'https://videos.example/mastermind.mp4', isPublished: true },
 ]
 
 // Events: liveUrl (Zoom link w/ passcode) must be stripped for non-entitled members.
