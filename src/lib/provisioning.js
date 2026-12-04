@@ -17,11 +17,11 @@
 // Payment amount is deliberately NOT a factor: a Black-Friday-discounted Full membership stays
 // Full, and a regular-price Lite stays Lite.
 
-export const KNOWN_TIERS = new Set(['creafi', 'creafi-lite', 'creafi-mastermind'])
+export const KNOWN_TIERS = new Set(['creafi', 'creafi-lite', 'creafi-mastermind', 'creafi-group'])
 
 // A tier's shared hub = the HOME community its members sit in (so they show in the one admin
 // roster and share the feed). Access is always the ENROLLMENT tier, never the hub.
-export const HUB_OF_TIER = { 'creafi': 'creafi', 'creafi-lite': 'creafi', 'creafi-mastermind': 'creafi' }
+export const HUB_OF_TIER = { 'creafi': 'creafi', 'creafi-lite': 'creafi', 'creafi-mastermind': 'creafi', 'creafi-group': 'creafi' }
 export const hubForTier = (tier) => HUB_OF_TIER[tier] || tier
 
 // Verified map of LIVE Stripe price IDs -> entitlement tier, read read-only from the **Crea'fi
@@ -36,6 +36,11 @@ export const PRICE_TIER_MAP = {
   // ── 1-on-1 coaching / Mastermind (full access + mastermind content)
   'price_1Udz05Cawlfhuv6p0lXhDlUJ': 'creafi-mastermind', // Crea'fi 1-on-1 (Monthly) $300/mo
   'price_1Udyg4Cawlfhuv6pCooJMQsc': 'creafi-mastermind', // Crea'fi 1-on-1 $1,500 one-time
+  // ── Group Mastermind (top tier: full course + Mastermind community, lifetime). Both prices
+  //    carry metadata.tier='creafi-group' (the authoritative signal), so resolution works even
+  //    before these IDs are filled in. TODO: paste the two live Crea'fi-account price IDs here.
+  // '<price_group_full_3500>':  'creafi-group', // Group Mastermind $3,500 one-time
+  // '<price_group_6pay_583_34>':'creafi-group', // Group Mastermind $583.34/mo × 6 (installments=6)
   // ── Full Crea'fi Genius (all variants / payment plans)
   'price_1UT1AWCawlfhuv6pyHtIVMOI': 'creafi',            // Crea'fi Genius $2,997 one-time
   'price_1UT0SeCawlfhuv6peUp7EbOe': 'creafi',            // Crea'fi Genius $47/mo
@@ -73,6 +78,9 @@ export function resolveTier({ priceId, priceTier, communityId, tier, planName } 
   // 4. Plan NAME keywords (amount is intentionally NOT consulted).
   const n = String(planName || '').toLowerCase()
   if (/\blite\b|crea.?fi ?re\b/.test(n)) return 'creafi-lite'
+  // Group Mastermind MUST be checked before the generic mastermind rule — "Group Mastermind"
+  // contains "mastermind", so a bare /mastermind/ test would mis-tier it to creafi-mastermind.
+  if (/\bgroup\b/.test(n)) return 'creafi-group'
   if (/mastermind|1[\s-]?[o0]n[\s-]?1|one[\s-]?on[\s-]?one/.test(n)) return 'creafi-mastermind'
   if (/\b(solo|pair|partners?|monthly|full|genius|community|pay ?in ?full|5-?month|annual|lifetime)\b/.test(n)) return 'creafi'
   return null  // unknown/ambiguous → caller flags for review, grants no access

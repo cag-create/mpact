@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { entitledTierSet, STOREFRONT_TIERS, FULL_ACCESS_TIERS } from '../src/lib/entitlements.js'
+import { entitledTierSet, STOREFRONT_TIERS, FULL_ACCESS_TIERS, TIER_GRANTS } from '../src/lib/entitlements.js'
 import { resolveTier, hubForTier, PRICE_TIER_MAP } from '../src/lib/provisioning.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -31,6 +31,13 @@ const full = entitledTierSet(fullMember)
 ok(full.has('creafi') && full.has('creafi-lite'), 'Full member unlocks everything')
 const mm = entitledTierSet(mmMember)
 ok(STOREFRONT_TIERS.every(t => mm.has(t)), 'Mastermind unlocks every storefront tier')
+// Group Mastermind ($3,500 / 6×$583.34) — top tier: full + Lite + the shared Mastermind community + itself.
+const groupMember = { currentUser: { role: 'member', memberId: 'mG' }, member: { id: 'mG', communityId: 'creafi' },
+  enrollments: [{ status: 'active', memberId: 'mG', communityId: 'creafi-group' }] }
+const grp = entitledTierSet(groupMember)
+ok(grp.has('creafi') && grp.has('creafi-lite') && grp.has('creafi-mastermind') && grp.has('creafi-group'),
+  'Group Mastermind unlocks full course + Lite + the shared Mastermind community + itself')
+ok(TIER_GRANTS['creafi-group']?.includes('creafi-mastermind'), 'Group grant map opens the Mastermind community (shared room)')
 ok(!entitledTierSet(noEnrollCreafi).has('creafi'), 'No-enrollment + home creafi does NOT grant premium')
 ok(entitledTierSet(noEnrollLite).has('creafi-lite'), 'No-enrollment + home creafi-lite keeps Lite (non-premium fallback)')
 ok(STOREFRONT_TIERS.every(t => entitledTierSet(adminUser).has(t)), 'Admin sees all storefront tiers')
@@ -62,6 +69,10 @@ ok(resolveTier({ tier: 'creafi-lite' }) === 'creafi-lite', 'Explicit creafi-lite
 ok(resolveTier({ planName: "Crea'fi Lite" }) === 'creafi-lite', 'Lite plan name → creafi-lite')
 ok(resolveTier({ planName: 'Solo' }) === 'creafi' && resolveTier({ planName: 'Pair' }) === 'creafi', 'Solo/Pair plan names → creafi (full)')
 ok(resolveTier({ planName: '1-on-1' }) === 'creafi-mastermind', '1-on-1 plan name → creafi-mastermind')
+ok(resolveTier({ planName: 'Group Mastermind — Pay in Full' }) === 'creafi-group', 'Group Mastermind plan name → creafi-group (matched BEFORE the generic mastermind rule)')
+ok(resolveTier({ planName: "Crea'fi Genius Mastermind" }) === 'creafi-mastermind', 'Plain Mastermind plan name still → creafi-mastermind (group rule did not steal it)')
+ok(resolveTier({ priceTier: 'creafi-group' }) === 'creafi-group', 'Stripe price metadata.tier=creafi-group is honored (authoritative signal)')
+ok(hubForTier('creafi-group') === 'creafi', 'Group Mastermind shares the creafi hub (shows in the one roster)')
 ok(resolveTier({ communityId: 'creafi', planName: 'Membership' }) === null, 'Bare creafi + generic "Membership" → null (flagged, not full)')
 // THE amount-based-entitlement guards — these must stay null forever.
 ok(resolveTier({ amount: 17, interval: 'month' }) === null, '$17/mo with no price/plan → null (amount NEVER grants a tier)')

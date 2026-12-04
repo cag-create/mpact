@@ -18,7 +18,16 @@ export const STOREFRONT_TIERS = ['creafi', 'creafi-lite']
 // storefront tier — "whatever they paid for, they get it all." Crea'fi Genius and
 // 1-on-1 members live in 'creafi'; Mastermind has its own community. Crea'fi Lite
 // ($27/mo) is intentionally excluded: it unlocks only its own two Fundamentals courses.
-export const FULL_ACCESS_TIERS = ['creafi', 'creafi-mastermind']
+export const FULL_ACCESS_TIERS = ['creafi', 'creafi-mastermind', 'creafi-group']
+
+// Some tiers grant access to MORE than the storefront tiers — an explicit grant map.
+// Group Mastermind ($3,500 / 6×$583.34) is the top tier: it grants the full course
+// ('creafi'), Lite, AND the Mastermind community ('creafi-mastermind') the group shares,
+// plus itself (for any group-only content added later). This is how one purchase opens
+// several communities without making Mastermind a public storefront tier.
+export const TIER_GRANTS = {
+  'creafi-group': ['creafi', 'creafi-lite', 'creafi-mastermind', 'creafi-group'],
+}
 
 export function isAdminRole(role) {
   return role === 'platform_admin' || role === 'admin' || role === 'owner'
@@ -54,8 +63,12 @@ export function entitledTierSet({ currentUser, member, enrollments } = {}) {
     const home = member?.communityId || currentUser?.communityId
     if (home && !FULL_ACCESS_TIERS.includes(home)) set.add(home)
   }
-  // Full-access tiers (Genius / 1-on-1 / Mastermind) unlock every storefront tier.
-  for (const t of Array.from(set)) if (FULL_ACCESS_TIERS.includes(t)) for (const s of STOREFRONT_TIERS) set.add(s)
+  // Full-access tiers (Genius / 1-on-1 / Mastermind / Group) unlock every storefront tier,
+  // and any tier with an explicit grant map (Group → + the shared Mastermind community) opens those too.
+  for (const t of Array.from(set)) {
+    if (FULL_ACCESS_TIERS.includes(t)) for (const s of STOREFRONT_TIERS) set.add(s)
+    if (TIER_GRANTS[t]) for (const s of TIER_GRANTS[t]) set.add(s)
+  }
   return set
 }
 
