@@ -36,11 +36,11 @@ export const PRICE_TIER_MAP = {
   // ── 1-on-1 coaching / Mastermind (full access + mastermind content)
   'price_1Udz05Cawlfhuv6p0lXhDlUJ': 'creafi-mastermind', // Crea'fi 1-on-1 (Monthly) $300/mo
   'price_1Udyg4Cawlfhuv6pCooJMQsc': 'creafi-mastermind', // Crea'fi 1-on-1 $1,500 one-time
-  // ── Group Mastermind (top tier: full course + Mastermind community, lifetime). Both prices
-  //    carry metadata.tier='creafi-group' (the authoritative signal), so resolution works even
-  //    before these IDs are filled in. TODO: paste the two live Crea'fi-account price IDs here.
-  // '<price_group_full_3500>':  'creafi-group', // Group Mastermind $3,500 one-time
-  // '<price_group_6pay_583_34>':'creafi-group', // Group Mastermind $583.34/mo × 6 (installments=6)
+  // ── Group Mastermind (top tier: full course + Mastermind community, lifetime). Both prices also
+  //    carry metadata.tier='creafi-group' (the authoritative signal); these map entries are backup.
+  //    Live on the Crea'fi Genius LLC account (product prod_VksZvMr2PsMrfG), created 2026-12-05.
+  'price_1UjMoVCawlfhuv6pqrC5ntGn': 'creafi-group', // Group Mastermind $3,500 one-time
+  'price_1UjMoVCawlfhuv6pCQCF4aag': 'creafi-group', // Group Mastermind $583.34/mo × 6 (installments=6)
   // ── Full Crea'fi Genius (all variants / payment plans)
   'price_1UT1AWCawlfhuv6pyHtIVMOI': 'creafi',            // Crea'fi Genius $2,997 one-time
   'price_1UT0SeCawlfhuv6peUp7EbOe': 'creafi',            // Crea'fi Genius $47/mo
