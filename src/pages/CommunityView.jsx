@@ -793,6 +793,9 @@ function LockScreen({ community, plans, onClose }) {
   const handleJoin = async (plan) => {
     setLoading(plan.id)
     setError(null)
+    // External-checkout tiers (e.g. Group Mastermind) sell via a Stripe Payment Link on the
+    // Crea'fi account — open it directly, never post to the in-app (Pulse-account) checkout.
+    if (plan.checkoutUrl) { window.location.href = plan.checkoutUrl; return }
     try {
       const res = await fetch('/api/create-checkout-session', {
         method: 'POST',
@@ -906,6 +909,9 @@ function PricingTab({ communityId, community }) {
   const handleSubscribe = async (plan) => {
     setLoading(plan.id)
     setError(null)
+    // External-checkout tiers (e.g. Group Mastermind) use a Stripe Payment Link on the Crea'fi
+    // account — open it directly instead of the in-app (Pulse-account) checkout.
+    if (plan.checkoutUrl) { window.location.href = plan.checkoutUrl; return }
     try {
       const res = await fetch('/api/create-checkout-session', {
         method: 'POST',

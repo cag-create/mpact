@@ -52,6 +52,9 @@ export default function JoinPage() {
 
   const start = async (plan) => {
     setErr(''); setBusy(plan.id)
+    // External-checkout tiers (e.g. Group Mastermind) sell via a Stripe Payment Link on the
+    // Crea'fi account — send the buyer straight there, not to the in-app (Pulse) checkout.
+    if (plan.checkoutUrl) { window.location.href = plan.checkoutUrl; return }
     try {
       const res = await fetch('/api/create-checkout-session', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },

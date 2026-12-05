@@ -13,6 +13,7 @@ import AnalyticsPage from './pages/AnalyticsPage'
 import { CREAFI_COURSE } from './data/creafiCourse'
 import { CREAFI_LITE } from './data/creafiLiteCourse'
 import { CREAFI_MASTERMIND } from './data/creafiMastermind'
+import { CREAFI_GROUP } from './data/creafiGroup'
 
 // ─── Schema v8 — clears stale localStorage ────────────────────────────────────
 const SCHEMA_VERSION = 'v10-server'
@@ -54,6 +55,7 @@ const INITIAL_COMMUNITIES = [
   },
   CREAFI_LITE.community,
   CREAFI_MASTERMIND.community,
+  CREAFI_GROUP.community,
 ]
 
 const INITIAL_USERS = [] // accounts live on the server now (hub_users)
@@ -67,8 +69,12 @@ const INITIAL_PLANS = [
   { id: 'pl_creafi_annual', communityId: 'creafi', name: "Crea'fi", price: 497, interval: 'year',
     description: 'Full membership, billed once a year',
     features: ['Private members community','Live sessions every week: Deal Lab, Sales Practice, Office Hours','Replays by topic and property type','Creative finance, wholesale, agent outreach, and sales tracks','Contracts and agreements','Work reviews on your real deals','Crea\'fi shirt mailed to you'], isActive: true },
-  CREAFI_LITE.plan,
+  // Lite is no longer SOLD (storefront shows only $497 / $1,500 / $3,500). It is seeded INACTIVE so
+  // it never appears on the storefront, but the creafi-lite community + content stay live for
+  // grandfathered members, whose access comes from their ACTIVE enrollment, not this plan row.
+  { ...CREAFI_LITE.plan, isActive: false },
   ...CREAFI_MASTERMIND.plans,
+  ...CREAFI_GROUP.plans,
 ]
 
 const INITIAL_SEQUENCES = [
@@ -278,7 +284,9 @@ function AppProvider({ children }) {
     if (!needCommunity && !needPlan && !missingCourses.length && !missingMods.length && !missingLes.length && !missingEv.length) return
     const now = Date.now()
     if (needCommunity) setCommunities(cs => cs.some(c => c.id === CREAFI_LITE.community.id) ? cs : [...cs, CREAFI_LITE.community])
-    if (needPlan) setPlans(ps => ps.some(p => p.id === CREAFI_LITE.plan.id) ? ps : [...ps, CREAFI_LITE.plan])
+    // Re-add Lite INACTIVE: the community/content stays for grandfathered members, but it is no
+    // longer for sale (storefront hides inactive plans).
+    if (needPlan) setPlans(ps => ps.some(p => p.id === CREAFI_LITE.plan.id) ? ps : [...ps, { ...CREAFI_LITE.plan, isActive: false }])
     if (missingCourses.length) setCourses(cs => { const have = new Set(cs.map(c => c.id)); return [...cs, ...missingCourses.filter(c => !have.has(c.id)).map(c => ({ ...c, createdAt: new Date().toISOString() }))] })
     if (missingMods.length) setModules(ms => { const have = new Set(ms.map(m => m.id)); return [...ms, ...missingMods.filter(m => !have.has(m.id)).map(m => ({ ...m, createdAt: now }))] })
     if (missingLes.length) setLessons(ls => { const have = new Set(ls.map(l => l.id)); return [...ls, ...missingLes.filter(l => !have.has(l.id)).map(l => ({ ...l, createdAt: now }))] })
@@ -300,6 +308,24 @@ function AppProvider({ children }) {
     if (!needCommunity && !missingPlans.length) return
     if (needCommunity) setCommunities(cs => cs.some(c => c.id === CREAFI_MASTERMIND.community.id) ? cs : [...cs, CREAFI_MASTERMIND.community])
     if (missingPlans.length) setPlans(ps => { const have = new Set(ps.map(p => p.id)); return [...ps, ...missingPlans.filter(p => !have.has(p.id))] })
+  }, [hydrated, currentUser?.id, communities, plans])
+
+  // Crea'fi Genius — Group Mastermind ($3,500) seed/self-heal + Lite retirement. Admin-only,
+  // additive, idempotent. (1) Inserts the Group community + its two plans (Pay in Full, 6-Month
+  // Plan) if missing — both carry a Stripe Payment Link (Crea'fi account) so they check out
+  // externally, not via the in-app Pulse checkout. (2) Retires the Lite plan from SALE by
+  // flipping any still-active Lite plan row to isActive:false (storefront then hides it);
+  // the community + content remain for grandfathered members, whose access is enrollment-driven.
+  useEffect(() => {
+    if (!hydrated || !currentUser) return
+    if (!['platform_admin', 'admin', 'owner'].includes(currentUser.role)) return
+    const needCommunity = !communities.some(c => c.id === CREAFI_GROUP.community.id)
+    const missingPlans = CREAFI_GROUP.plans.filter(p => !plans.some(x => x.id === p.id))
+    const activeLite = plans.some(p => p.id === CREAFI_LITE.plan.id && p.isActive)
+    if (!needCommunity && !missingPlans.length && !activeLite) return
+    if (needCommunity) setCommunities(cs => cs.some(c => c.id === CREAFI_GROUP.community.id) ? cs : [...cs, CREAFI_GROUP.community])
+    if (missingPlans.length) setPlans(ps => { const have = new Set(ps.map(p => p.id)); return [...ps, ...missingPlans.filter(p => !have.has(p.id))] })
+    if (activeLite) setPlans(ps => ps.map(p => p.id === CREAFI_LITE.plan.id ? { ...p, isActive: false } : p))
   }, [hydrated, currentUser?.id, communities, plans])
 
   // ── Self-healing repair: keep every Crea'fi module on the real course, released, and in order ──

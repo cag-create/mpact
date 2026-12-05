@@ -23,6 +23,8 @@ const PRICE = {
   MM_FULL:    'price_1Udyg4Cawlfhuv6pCooJMQsc', // creafi-mastermind (1-on-1 $1500)
   GENIUS_47:  'price_1UT0SeCawlfhuv6peUp7EbOe', // creafi (full, $47/mo)
   COMM_497:   'price_1UFqDdCawlfhuv6pWM8ks2DX', // creafi (full, $497/yr)
+  GROUP_FULL: 'price_1UjMoVCawlfhuv6pqrC5ntGn', // creafi-group ($3,500 one-time)
+  GROUP_6PAY: 'price_1UjMoVCawlfhuv6pCQCF4aag', // creafi-group ($583.34/mo × 6, installments=6)
 }
 
 const pool = mysql.createPool(DB)
@@ -94,6 +96,16 @@ rec('A6 Community $497 priceId → full creafi', r.status === 200 && enr.some(e 
 // A7 Unknown price id → flagged, no access
 r = await provision('unknown@staging.local', { priceId: 'price_does_not_exist', amount: 999 })
 rec('A7 unknown price id → flagged, NO access', r.status === 202 && r.json?.flagged === true && (await enrollmentsOf('unknown@staging.local')).length === 0, JSON.stringify(r.json))
+
+// A8 Group Mastermind $3,500 one-time price ID → creafi-group enrollment (top tier)
+r = await provision('groupfull@staging.local', { priceId: PRICE.GROUP_FULL, planName: "Group Mastermind — Pay in Full", amount: 3500, interval: 'once' })
+enr = await enrollmentsOf('groupfull@staging.local')
+rec('A8 Group $3,500 priceId → creafi-group enrollment', r.status === 200 && enr.some(e => e.communityId === 'creafi-group' && e.status === 'active'), JSON.stringify(r.json))
+
+// A9 Group Mastermind 6-pay ($583.34/mo) price ID → creafi-group (amount differs, same tier)
+r = await provision('group6pay@staging.local', { priceId: PRICE.GROUP_6PAY, planName: "Group Mastermind — 6-Month Plan", amount: 583.34, interval: 'month' })
+enr = await enrollmentsOf('group6pay@staging.local')
+rec('A9 Group $583.34/mo priceId → creafi-group enrollment (amount-independent)', r.status === 200 && enr.some(e => e.communityId === 'creafi-group'), JSON.stringify(r.json))
 
 console.log('\n=== B. Upgrades preserve account (no password reset, no dup) ===')
 // B1 Existing Lite member upgrades to Full — password NOT reset, member id preserved
