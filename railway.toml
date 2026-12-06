@@ -1,0 +1,11 @@
+[build]
+nixpacksPlan = "node"
+
+[build.nixpacksConfig]
+NIXPACKS_NODE_VERSION = "22"
+
+[deploy]
+healthcheckPath = "/health"
+healthcheckTimeout = 30
+restartPolicyType = "on_failure"
+restartPolicyMaxRetries = 3
