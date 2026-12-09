@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { entitledTierSet, STOREFRONT_TIERS, FULL_ACCESS_TIERS, TIER_GRANTS } from '../src/lib/entitlements.js'
+import { entitledTierSet, isStorefrontTier, STOREFRONT_TIERS, FULL_ACCESS_TIERS, TIER_GRANTS } from '../src/lib/entitlements.js'
 import { resolveTier, hubForTier, PRICE_TIER_MAP } from '../src/lib/provisioning.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -49,6 +49,26 @@ const mixed = { currentUser: { role: 'member', memberId: 'mZ' }, member: { id: '
   enrollments: [{ status: 'active', memberId: 'mZ', communityId: 'creafi' }, { status: 'canceled', memberId: 'mZ', communityId: 'creafi-mastermind' }] }
 ok(entitledTierSet(mixed).has('creafi'), 'A lapsed Mastermind does NOT remove an active full-Genius entitlement (multi-entitlement preserved)')
 
+// ── Calendar / Live Call credential lock (Dec-2026 "Wednesday Money Maker" incident) ──
+// A storefront calendar shows EVERY tier's events, but the Zoom link is withheld from a member
+// who isn't entitled to that event's tier. This mirrors CommunityView.eventLocked EXACTLY:
+//   eventLocked = isStorefrontTier(calendarCommunity) && !isAdmin && !entitled.has(event.communityId)
+// Incident: the Wednesday "Money Maker Sales Training" (a Genius-only, creafi-tier call) had been
+// set to 'creafi-lite', so Lite members were being sent its Zoom link. These assertions lock in
+// that a Lite member sees a creafi-tier call as LOCKED while their own creafi-lite calls stay open.
+console.log('Calendar live-call credential lock (per-tier):')
+const eventLocked = (calendarCommunity, isAdmin, entitled, eventTier) =>
+  isStorefrontTier(calendarCommunity) && !isAdmin && !entitled.has(eventTier)
+const liteEnt = entitledTierSet(liteMember)
+ok(eventLocked('creafi', false, liteEnt, 'creafi'),
+  'Lite member: a Genius-only (creafi) call — e.g. Wednesday Money Maker — is LOCKED (no Zoom link)')
+ok(!eventLocked('creafi', false, liteEnt, 'creafi-lite'),
+  'Lite member: their own Lite (creafi-lite) calls stay OPEN')
+ok(!eventLocked('creafi', false, entitledTierSet(fullMember), 'creafi'),
+  'Full Genius member: Genius-only calls are OPEN')
+ok(!eventLocked('creafi', true, new Set(), 'creafi'),
+  'Admin: never locked out of any calendar event')
+
 console.log('Provisioning tier resolution (price-ID / metadata driven, NEVER amount):')
 // Crea'fi Genius LLC (acct_1UFpoRCawlfhuv6p) LIVE price IDs — the CORRECT account (NOT Pulse).
 const LITE17 = 'price_1Ug9C7Cawlfhuv6ps4pwl0mo'       // Crea'fi RE $17/mo (BF)
@@ -87,7 +107,8 @@ ok(/async function auth\s*\(/.test(server), 'Backend auth middleware present')
 ok(/userEntitledTiers/.test(server), 'Server-side entitlement filter (userEntitledTiers) present')
 ok(/out\.lessons\s*=\s*out\.lessons\.filter/.test(server), 'Lessons gate present in /api/state')
 ok(/out\.replays\s*=\s*out\.replays\.map/.test(server) && /\{ \.\.\.r, videoUrl: '', locked: true \}/.test(server), 'Replays gate present in /api/state (locked-tier recordings stay VISIBLE but videoUrl is stripped — never dropped-then-leaked)')
-ok(/out\.events\s*=\s*out\.events\.map/.test(server), 'Events credential-strip gate present in /api/state')
+ok(/out\.events\s*=\s*out\.events\.map/.test(server) && /entitled\.has\(e\.communityId\)\)\s*return e/.test(server) && /liveUrl:\s*''/.test(server),
+  'Events gate strips liveUrl for events whose tier the member is NOT entitled to (a Lite member never receives a Genius-only Zoom link — Wednesday Money Maker incident)')
 ok(/stripe\.webhooks\.constructEvent/.test(server), 'Stripe webhook signature verification present')
 ok(/processedStripeEvents/.test(server), 'Webhook event-id idempotency present')
 ok(/processedSessions/.test(server), 'Business-level (session-id) idempotency present')
